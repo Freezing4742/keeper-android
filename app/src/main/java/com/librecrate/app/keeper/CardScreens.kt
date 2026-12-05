@@ -149,7 +149,7 @@ fun CardScreen(nav: Navigator, cardId: String) {
                             .border(if (i == 0) 2.dp else 1.dp, if (i == 0) Blue else Line, RoundedCornerShape(14.dp)).clickable { nav.go(Route.Viewer(card.id, i)) }
                             .padding(horizontal = 14.dp, vertical = 14.dp))
                     }
-                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .5f)).border(2.dp, Color(0xFFA9C3F2), RoundedCornerShape(14.dp))
+                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .5f)).border(2.dp, Line2, RoundedCornerShape(14.dp))
                         .clickable(onClickLabel = "Добавить страницу") { nav.go(Route.Edit(card.id, card.categoryId, "camera")) }, contentAlignment = Alignment.Center) {
                         Icon(Ic.plus, "Добавить страницу", tint = Blue2, modifier = Modifier.size(20.dp))
                     }
@@ -176,7 +176,7 @@ fun CardScreen(nav: Navigator, cardId: String) {
                                 contentAlignment = Alignment.Center,
                             ) { Icon(Ic.copy, "Скопировать ${f.label}", tint = Blue2, modifier = Modifier.size(16.dp)) }
                         }
-                        if (i < shown.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFE3ECFA)))
+                        if (i < shown.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(Line.copy(alpha = .6f)))
                     }
                 }
             }

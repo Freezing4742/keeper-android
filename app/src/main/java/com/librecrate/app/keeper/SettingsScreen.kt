@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -58,6 +60,23 @@ fun SettingsScreen(nav: Navigator) {
     Screen {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             TopBar("Настройки", { nav.back() })
+            Text("ОФОРМЛЕНИЕ", style = txt(11, 800, Ink2))
+            WhiteCard {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    PALETTES.forEach { p ->
+                        val on = Theme.current.value.id == p.id
+                        Column(Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = "Оттенок ${p.name}") { Theme.set(ctx, p) }.padding(4.dp),
+                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            androidx.compose.foundation.layout.Box(
+                                Modifier.size(44.dp).then(if (on) Modifier.border(3.dp, Ink, androidx.compose.foundation.shape.CircleShape).padding(5.dp) else Modifier)
+                                    .clip(androidx.compose.foundation.shape.CircleShape).background(paletteBrush(p)),
+                                contentAlignment = androidx.compose.ui.Alignment.Center,
+                            ) { if (on) androidx.compose.material3.Icon(Ic.check, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+                            Text(p.name, style = txt(11, if (on) 800 else 700, if (on) Ink else Ink2), maxLines = 1)
+                        }
+                    }
+                }
+            }
             Text("ВХОД", style = txt(11, 800, Ink2))
             WhiteCard {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {

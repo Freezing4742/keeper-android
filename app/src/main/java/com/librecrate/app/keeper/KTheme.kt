@@ -45,18 +45,52 @@ import androidx.compose.ui.unit.sp
 import com.librecrate.app.R
 
 // Цвета и шрифты — как в «Билетах» (макет https://claude.ai/artifact/GZj9AL6UgpVLQxEFHNu37y)
-val Ink = Color(0xFF0F1F47)
-val Ink2 = Color(0xFF43557E)
-val Line = Color(0xFFC3D5F5)
-val Navy = Color(0xFF10214A)
-val Blue = Color(0xFF2F6BFF)
-val Blue2 = Color(0xFF1B3FBF)
-val Soft = Color(0xFFEEF4FF)
-val Field = Color(0xFFF5F8FF)
+/** Оттенок оформления. Значки категорий и предупреждения (оранжевые/красные/зелёные) от оттенка не зависят. */
+class Palette(
+    val id: String, val name: String,
+    val ink: Long, val ink2: Long, val line: Long, val navy: Long, val accent: Long, val deep: Long,
+    val soft: Long, val field: Long, val bg: List<Long>, val grad: Long, val line2: Long, val banner: Long,
+)
+
+val PALETTES = listOf(
+    Palette("blue", "Голубой", 0xFF0F1F47, 0xFF43557E, 0xFFC3D5F5, 0xFF10214A, 0xFF2F6BFF, 0xFF1B3FBF, 0xFFEEF4FF, 0xFFF5F8FF,
+        listOf(0xFFE6F1FF, 0xFFC9DEFF, 0xFFA6C7FF), 0xFF3D7BFF, 0xFFA9C3F2, 0xFFE3EEFF),
+    Palette("pink", "Розовый", 0xFF3A0E25, 0xFF7E4562, 0xFFF2C9DA, 0xFF4A1030, 0xFFD93C7E, 0xFFB3246A, 0xFFFFEFF5, 0xFFFFF6FA,
+        listOf(0xFFFFF0F6, 0xFFFFD9E8, 0xFFFDBBD5), 0xFFE8508F, 0xFFF0A9C8, 0xFFFFE3EE),
+    Palette("teal", "Бирюзовый", 0xFF0B302F, 0xFF3F6E6B, 0xFFBFE6DF, 0xFF0B3B3A, 0xFF0E9A8D, 0xFF0B6F69, 0xFFE8F8F5, 0xFFF3FCFA,
+        listOf(0xFFE8FBF8, 0xFFC7F1EA, 0xFF9FE3D8), 0xFF12A99B, 0xFF92D8CD, 0xFFDDF5F0),
+    Palette("lavender", "Лавандовый", 0xFF21124A, 0xFF5E4E86, 0xFFD8CCF7, 0xFF2A1656, 0xFF7C4DF0, 0xFF5B33C9, 0xFFF3EFFF, 0xFFF8F6FF,
+        listOf(0xFFF3EFFF, 0xFFE0D6FF, 0xFFC8B6FF), 0xFF8B5CF6, 0xFFBFA9F5, 0xFFECE5FF),
+    Palette("peach", "Персиковый", 0xFF3D1A0B, 0xFF7E5443, 0xFFF5D2C2, 0xFF4A2210, 0xFFE0652F, 0xFFC4501F, 0xFFFFF3EC, 0xFFFFF8F4,
+        listOf(0xFFFFF4EE, 0xFFFFDCCB, 0xFFFFC2A6), 0xFFF2784B, 0xFFF3B59A, 0xFFFFE8DC),
+)
+
+/** Выбранный оттенок: хранится на этом телефоне; смена сразу перерисовывает все экраны. */
+object Theme {
+    val current = androidx.compose.runtime.mutableStateOf(PALETTES[0])
+    private fun prefs(ctx: android.content.Context) = ctx.getSharedPreferences("keeper", android.content.Context.MODE_PRIVATE)
+    fun load(ctx: android.content.Context) { current.value = PALETTES.firstOrNull { it.id == prefs(ctx).getString("theme", null) } ?: PALETTES[0] }
+    fun set(ctx: android.content.Context, p: Palette) { prefs(ctx).edit().putString("theme", p.id).apply(); current.value = p }
+}
+private val P get() = Theme.current.value
+
+val Ink get() = Color(P.ink)
+val Ink2 get() = Color(P.ink2)
+val Line get() = Color(P.line)
+val Navy get() = Color(P.navy)
+val Blue get() = Color(P.accent)
+val Blue2 get() = Color(P.deep)
+val Soft get() = Color(P.soft)
+val Field get() = Color(P.field)
+/** Пунктир «добавить», рамка значка MEGA. */
+val Line2 get() = Color(P.line2)
+/** Фон подсказок-баннеров. */
+val Tint get() = Color(P.banner)
 val Red = Color(0xFFA01818)
 val Green = Color(0xFF0B6B58)
-val BgBrush = Brush.linearGradient(listOf(Color(0xFFE6F1FF), Color(0xFFC9DEFF), Color(0xFFA6C7FF)), start = Offset(0f, 0f), end = Offset(400f, 2400f))
-val BlueBrush = Brush.linearGradient(listOf(Color(0xFF3D7BFF), Color(0xFF1B3FBF)))
+val BgBrush get() = Brush.linearGradient(P.bg.map { Color(it) }, start = Offset(0f, 0f), end = Offset(400f, 2400f))
+val BlueBrush get() = Brush.linearGradient(listOf(Color(P.grad), Color(P.deep)))
+fun paletteBrush(p: Palette) = Brush.linearGradient(listOf(Color(p.grad), Color(p.deep)))
 val OrangeBrush = Brush.linearGradient(listOf(Color(0xFFF08A2C), Color(0xFFC45A00)))
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
@@ -66,8 +100,10 @@ val Manrope = FontFamily(vf(R.font.manrope, 500), vf(R.font.manrope, 600), vf(R.
 
 @Composable
 fun KeeperTheme(content: @Composable () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.remember { Theme.load(ctx) }
     MaterialTheme(
-        colorScheme = lightColorScheme(primary = Blue, onPrimary = Color.White, background = Color(0xFFE6F1FF), surface = Color.White, onSurface = Ink),
+        colorScheme = lightColorScheme(primary = Blue, onPrimary = Color.White, background = Color(P.bg[0]), surface = Color.White, onSurface = Ink),
         typography = MaterialTheme.typography.let { t ->
             t.copy(bodyLarge = t.bodyLarge.copy(fontFamily = Manrope), bodyMedium = t.bodyMedium.copy(fontFamily = Manrope),
                 labelLarge = t.labelLarge.copy(fontFamily = Manrope), titleMedium = t.titleMedium.copy(fontFamily = Manrope))

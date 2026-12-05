@@ -159,7 +159,7 @@ fun SyncScreen(nav: Navigator) {
                         st.devices.forEachIndexed { i, d ->
                             Row(Modifier.fillMaxWidth().then(if (d.self) Modifier.clickable { rename = true } else Modifier).padding(vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Box(Modifier.size(10.dp).clip(RoundedCornerShape(99.dp)).background(if (System.currentTimeMillis() - d.at < 24 * 3600_000L) Green else Color(0xFFA9B8D6)))
+                                Box(Modifier.size(10.dp).clip(RoundedCornerShape(99.dp)).background(if (System.currentTimeMillis() - d.at < 24 * 3600_000L) Green else Line2))
                                 Column(Modifier.weight(1f)) {
                                     Text(d.name + if (d.self) " · это устройство" else "", style = txt(14, 800), maxLines = 1)
                                     Text("${agoText(d.at)} · ${plural(d.docs.toLong(), "документ", "документа", "документов")}", style = txt(12, 700, Ink2))
@@ -188,7 +188,7 @@ fun SyncScreen(nav: Navigator) {
 
 @Composable
 fun Banner(text: String) = Row(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFE3EEFF)).padding(12.dp),
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Tint).padding(12.dp),
     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
     Icon(Ic.shield, null, tint = Blue, modifier = Modifier.size(22.dp))
@@ -196,7 +196,7 @@ fun Banner(text: String) = Row(
 }
 
 @Composable
-fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFE3ECFA)))
+fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Line.copy(alpha = .6f)))
 
 @Composable
 fun ToggleRow(text: String, on: Boolean, sub: String? = null, onChange: (Boolean) -> Unit) = Row(
@@ -207,7 +207,7 @@ fun ToggleRow(text: String, on: Boolean, sub: String? = null, onChange: (Boolean
         Text(text, style = txt(14, 700))
         if (sub != null) Text(sub, style = txt(12, 600, Ink2))
     }
-    Box(Modifier.size(46.dp, 28.dp).clip(RoundedCornerShape(99.dp)).background(if (on) Blue else Color(0xFFC9D5EA)).padding(3.dp),
+    Box(Modifier.size(46.dp, 28.dp).clip(RoundedCornerShape(99.dp)).background(if (on) Blue else Line2).padding(3.dp),
         contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart) {
         Box(Modifier.size(22.dp).clip(RoundedCornerShape(99.dp)).background(Color.White))
     }

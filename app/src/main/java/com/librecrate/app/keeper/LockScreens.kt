@@ -252,6 +252,6 @@ fun SetupScreen(onDone: () -> Unit) {
 
 @Composable
 fun Check(on: Boolean) = Box(
-    Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).then(if (on) Modifier.background(Blue) else Modifier.border(2.dp, Color(0xFFA9B8D6), RoundedCornerShape(7.dp))),
+    Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).then(if (on) Modifier.background(Blue) else Modifier.border(2.dp, Line2, RoundedCornerShape(7.dp))),
     contentAlignment = Alignment.Center,
 ) { if (on) Icon(Ic.check, null, tint = Color.White, modifier = Modifier.size(16.dp)) }

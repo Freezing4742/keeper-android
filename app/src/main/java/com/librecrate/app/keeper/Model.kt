@@ -145,7 +145,7 @@ fun buildCards(docs: List<Document>): List<Card> {
     }
 }
 
-private val RU = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+private val RU = DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(java.time.format.ResolverStyle.STRICT)
 fun parseDate(s: String): LocalDate? = s.trim().let { v ->
     runCatching { LocalDate.parse(v) }.getOrNull() ?: runCatching { LocalDate.parse(v, RU) }.getOrNull()
 }

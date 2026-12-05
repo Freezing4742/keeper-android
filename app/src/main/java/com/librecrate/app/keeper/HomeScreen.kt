@@ -74,7 +74,7 @@ fun HomeScreen(nav: Navigator) {
                         else -> "MEGA"
                     }
                     Row(
-                        Modifier.clip(RoundedCornerShape(20.dp)).background(Color.White).border(1.dp, Color(0xFFB9D0F5), RoundedCornerShape(20.dp))
+                        Modifier.clip(RoundedCornerShape(20.dp)).background(Color.White).border(1.dp, Line2, RoundedCornerShape(20.dp))
                             .clickable(onClickLabel = "Синхронизация") { nav.go(Route.Sync) }.padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -149,7 +149,7 @@ fun HomeScreen(nav: Navigator) {
                 item {
                     Box(
                         Modifier.fillMaxWidth().height(66.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = .5f))
-                            .border(2.dp, Color(0xFFA9C3F2), RoundedCornerShape(18.dp)).clickable { addCat = true },
+                            .border(2.dp, Line2, RoundedCornerShape(18.dp)).clickable { addCat = true },
                         contentAlignment = Alignment.Center,
                     ) { Text("+ Своя категория", style = txt(13, 800, Blue2)) }
                 }

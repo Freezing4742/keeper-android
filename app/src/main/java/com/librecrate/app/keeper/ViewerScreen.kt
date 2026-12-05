@@ -63,6 +63,7 @@ private class PdfHolder(val file: File, val renderer: PdfRenderer, val pfd: Parc
     fun close() { runCatching { renderer.close() }; runCatching { pfd.close() }; Media.wipeFile(file) }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ViewerScreen(nav: Navigator, cardId: String, startPage: Int) {
     val ctx = LocalContext.current
