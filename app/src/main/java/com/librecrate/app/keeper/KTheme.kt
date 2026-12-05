@@ -160,7 +160,7 @@ fun Screen(modifier: Modifier = Modifier, dark: Boolean = false, content: @Compo
     )
 
 @Composable
-fun SquareButton(icon: ImageVector, label: String, onClick: () -> Unit, tint: Color = Blue2, bg: Color = Color.White, border: Color = Line, size: Dp = 44.dp) {
+fun SquareButton(icon: ImageVector, label: String, onClick: () -> Unit, tint: Color = Blue2, bg: Color = Color.White, border: Color = Line, size: Dp = 48.dp) {
     Box(
         Modifier.size(size).clip(RoundedCornerShape(14.dp)).background(bg).border(1.dp, border, RoundedCornerShape(14.dp))
             .clickable(onClickLabel = label, onClick = onClick),

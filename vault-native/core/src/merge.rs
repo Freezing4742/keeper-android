@@ -180,6 +180,26 @@ pub fn branch_a_merge(
                             crate::db::queries::add_document(current_conn, &conflict_doc)?;
                             copy_text_content(&backup_conn, current_conn, &conflict_doc.id)?;
                             stats.documents_conflicted += 1;
+                        } else if let Some(merged) = (doc.mime_type == KEEPER_CARD_MIME)
+                            .then(|| keeper_merge_card(&existing.description, existing.modified_at, &doc.description, doc.modified_at))
+                            .flatten()
+                        {
+                            // keeper: карточка сливается по полям — у каждого поля своё время правки,
+                            // одновременные правки разных полей на двух устройствах сохраняются обе.
+                            let newer_remote = doc.modified_at > existing.modified_at;
+                            if merged.json != existing.description || newer_remote {
+                                let src = if newer_remote { doc } else { &existing };
+                                current_conn.execute(
+                                    "UPDATE documents SET title = ?1, modified_at = ?2, is_favorite = ?3, current_page = ?4,
+                                     author = ?5, description = ?6, collection_id = ?7, reading_position = ?8 WHERE id = ?9",
+                                    rusqlite::params![src.title, doc.modified_at.max(existing.modified_at), src.is_favorite as i32, src.current_page,
+                                        src.author, merged.json, src.collection_id, src.reading_position, doc.id],
+                                )?;
+                                crate::db::queries::update_document_text_content(current_conn, &doc.id, Some(&merged.search))?;
+                                stats.documents_updated += 1;
+                            } else {
+                                stats.documents_skipped += 1;
+                            }
                         } else if doc.modified_at > existing.modified_at {
                             // keeper: побеждает более свежая правка, переносятся все поля карточки
                             // (раньше — только title/favorite/page и даже из более старой копии).
@@ -582,5 +602,87 @@ mod tests {
             aes_gcm::decrypt_bytes(&stored[aes_gcm::IV_LENGTH..], &local_key, stored_iv)
                 .expect("thumbnail must be re-encrypted under the local key");
         assert_eq!(plaintext, thumbnail);
+    }
+}
+
+
+/// keeper: служебный документ-карточка «Хранителя» (поля — JSON в description).
+const KEEPER_CARD_MIME: &str = "application/x-keeper-card";
+
+pub(crate) struct MergedCard {
+    pub json: String,
+    pub search: String,
+}
+
+/// keeper: слияние карточки по полям. В JSON: "f" — поля, "ft" — время правки каждого поля (мс).
+/// Каждое поле берётся с той стороны, где оно правлено позже (при равенстве — местное); пустое поле
+/// (нет в "f", но есть время в "ft") — это удаление значения и тоже побеждает по времени.
+/// Остальное (напоминание, порядок и подписи страниц) — из более свежей карточки.
+/// None — если какую-то сторону не разобрать (тогда работает обычное правило «свежая правка побеждает»).
+pub(crate) fn keeper_merge_card(local: &str, local_mod: i64, remote: &str, remote_mod: i64) -> Option<MergedCard> {
+    use serde_json::{Map, Value};
+    let l: Value = serde_json::from_str(local).ok()?;
+    let r: Value = serde_json::from_str(remote).ok()?;
+    let (lo, ro) = (l.as_object()?, r.as_object()?);
+    let empty = Map::new();
+    let lf = lo.get("f").and_then(|v| v.as_object()).unwrap_or(&empty);
+    let rf = ro.get("f").and_then(|v| v.as_object()).unwrap_or(&empty);
+    let lt = lo.get("ft").and_then(|v| v.as_object()).unwrap_or(&empty);
+    let rt = ro.get("ft").and_then(|v| v.as_object()).unwrap_or(&empty);
+    let mut keys: Vec<&String> = lf.keys().chain(rf.keys()).chain(lt.keys()).chain(rt.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    let mut f = Map::new();
+    let mut ft = Map::new();
+    for k in keys {
+        let a = lt.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
+        let b = rt.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
+        let take_remote = b > a || (a == 0 && b == 0 && remote_mod > local_mod);
+        let (src, ts) = if take_remote { (rf, b) } else { (lf, a) };
+        if let Some(v) = src.get(k) {
+            f.insert(k.clone(), v.clone());
+        }
+        if ts > 0 {
+            ft.insert(k.clone(), Value::from(ts));
+        }
+    }
+    let base = if remote_mod > local_mod { ro } else { lo };
+    let mut out = base.clone();
+    let search = f.values().filter_map(|v| v.as_str()).collect::<Vec<_>>().join("\n");
+    out.insert("f".into(), Value::Object(f));
+    out.insert("ft".into(), Value::Object(ft));
+    Some(MergedCard { json: Value::Object(out).to_string(), search })
+}
+
+#[cfg(test)]
+mod keeper_card_tests {
+    use super::keeper_merge_card;
+
+    #[test]
+    fn different_fields_both_kept() {
+        let local = r#"{"v":1,"f":{"owner":"Анна","number":"111"},"ft":{"owner":100,"number":100},"remind":90}"#;
+        let remote = r#"{"v":1,"f":{"owner":"Анна","number":"222","country":"PL"},"ft":{"owner":100,"number":300,"country":300},"remind":30}"#;
+        // локально позже правили имя
+        let local2 = local.replace(r#""owner":"Анна","number":"111""#, r#""owner":"Анна К.","number":"111""#).replace(r#""owner":100,"number":100"#, r#""owner":400,"number":100"#);
+        let m = keeper_merge_card(&local2, 400, remote, 300).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&m.json).unwrap();
+        assert_eq!(v["f"]["owner"], "Анна К.");
+        assert_eq!(v["f"]["number"], "222");
+        assert_eq!(v["f"]["country"], "PL");
+        assert_eq!(v["remind"], 90); // из более свежей карточки (местной)
+    }
+
+    #[test]
+    fn cleared_field_wins_by_time() {
+        let local = r#"{"f":{"note":"старое"},"ft":{"note":100}}"#;
+        let remote = r#"{"f":{},"ft":{"note":200}}"#;
+        let m = keeper_merge_card(local, 100, remote, 200).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&m.json).unwrap();
+        assert!(v["f"].get("note").is_none());
+    }
+
+    #[test]
+    fn unparsable_falls_back() {
+        assert!(keeper_merge_card("not json", 1, "{}", 2).is_none());
     }
 }

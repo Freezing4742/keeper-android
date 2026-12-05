@@ -57,10 +57,10 @@ import java.util.UUID
 /** Один экранный лист: картинка или страница PDF. */
 private data class Sheet(val page: Page, val pdfIndex: Int, val pdfCount: Int)
 
-/** PDF открыт из временного файла на время просмотра; файл затирается при выходе. */
-private class PdfHolder(val file: File, val renderer: PdfRenderer, val pfd: ParcelFileDescriptor) {
+/** PDF открыт на время просмотра из памяти (Android 11+) или из временного файла, который затирается при выходе. */
+private class PdfHolder(val file: File?, val renderer: PdfRenderer, val pfd: ParcelFileDescriptor) {
     val mutex = Mutex()
-    fun close() { runCatching { renderer.close() }; runCatching { pfd.close() }; Media.wipeFile(file) }
+    fun close() { runCatching { renderer.close() }; runCatching { pfd.close() }; file?.let { Media.wipeFile(it) } }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -84,11 +84,12 @@ fun ViewerScreen(nav: Navigator, cardId: String, startPage: Int) {
             if (p.isPdf) {
                 val h = pdfs[p.doc.id] ?: withContext(Dispatchers.IO) {
                     val bytes = app.keeperStore.pageBytes(p) ?: return@withContext null
-                    val f = File(Media.tmpDir(ctx), "view-${UUID.randomUUID()}.pdf").apply { writeBytes(bytes) }
+                    var f: File? = null
                     runCatching {
-                        val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
-                        PdfHolder(f, PdfRenderer(pfd), pfd)
-                    }.getOrElse { Media.wipeFile(f); null }
+                        val (pfd, file) = Media.pdfDescriptor(ctx, bytes); f = file
+                        bytes.fill(0)
+                        PdfHolder(file, PdfRenderer(pfd), pfd)
+                    }.getOrElse { f?.let { Media.wipeFile(it) }; null }
                 }?.also { pdfs[p.doc.id] = it }
                 val n = h?.renderer?.pageCount ?: 0
                 if (n == 0) list.add(Sheet(p, -1, 0)) else repeat(n) { list.add(Sheet(p, it, n)) }
@@ -124,7 +125,7 @@ fun ViewerScreen(nav: Navigator, cardId: String, startPage: Int) {
                     if (failed) Text("Не удалось открыть страницу", style = txt(14, 700, Color.White)) else CircularProgressIndicator(color = Color.White)
                 }
             }
-            val cur = s[pager.currentPage]
+            val cur = s[pager.currentPage.coerceIn(0, s.lastIndex)] // страницу могли удалить на другом устройстве во время просмотра
             Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0x990A1330)).padding(14.dp, 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SquareButton(Ic.close, "Закрыть", { nav.back() }, tint = Color.White, bg = Color(0x22FFFFFF), border = Color(0x33FFFFFF))
@@ -192,7 +193,7 @@ private fun Zoomable(b: Bitmap, active: Boolean, onScale: (Float) -> Unit) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        Image(b.asImageBitmap(), null, Modifier.fillMaxSize().graphicsLayer {
+        Image(b.asImageBitmap(), "Страница документа", Modifier.fillMaxSize().graphicsLayer {
             scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
         }, contentScale = ContentScale.Fit)
     }

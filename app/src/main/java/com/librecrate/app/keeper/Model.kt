@@ -20,6 +20,11 @@ import java.time.temporal.ChronoUnit
 const val MIME_CARD = "application/x-keeper-card"
 const val MIME_TOMB = "application/x-keeper-tomb"
 const val PAGE_PREFIX = "kp:"
+/** Имя категории: служебный документ с id CATNAME_PREFIX + id категории, title = имя. */
+const val MIME_CATNAME = "application/x-keeper-catname"
+const val CATNAME_PREFIX = "cn-"
+/** Категория для карточек, чья категория удалена на другом устройстве. */
+const val RESTORED_ID = "k-restored"
 
 data class FieldDef(val key: String, val label: String, val kind: FieldKind = FieldKind.TEXT, val wide: Boolean = false)
 enum class FieldKind { TEXT, DATE, MULTILINE, NUMBER }
@@ -103,6 +108,8 @@ data class Card(
     val fields: Map<String, String>,
     val remindDays: Int,
     val pages: List<Page>,
+    /** Время правки каждого поля (мс). */
+    val fieldTimes: Map<String, Long> = emptyMap(),
 ) {
     val id get() = doc.id
     val categoryId get() = doc.collectionId
@@ -119,10 +126,12 @@ data class Card(
         cardJson(fields, remindDays, order, labels)
 }
 
-fun cardJson(fields: Map<String, String>, remindDays: Int, order: List<String>, labels: Map<String, String>): String =
+fun cardJson(fields: Map<String, String>, remindDays: Int, order: List<String>, labels: Map<String, String>, times: Map<String, Long> = emptyMap()): String =
     JSONObject().apply {
         put("v", 1)
         put("f", JSONObject().apply { fields.forEach { (k, v) -> if (v.isNotBlank()) put(k, v.trim()) } })
+        // время правки каждого поля: при синхронизации карточка сливается по полям (ядро, merge.rs)
+        put("ft", JSONObject().apply { times.forEach { (k, t) -> put(k, t) } })
         put("remind", remindDays)
         put("pages", JSONArray(order))
         put("labels", JSONObject().apply { labels.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) } })
@@ -139,9 +148,11 @@ fun buildCards(docs: List<Document>): List<Card> {
         val labels = j.optJSONObject("labels")
         val own = pagesByCard[d.id].orEmpty()
         val sorted = own.sortedWith(compareBy<Document>({ order.indexOf(it.id).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it.importedAt }))
+        val ft = j.optJSONObject("ft")
+        val times = buildMap { ft?.keys()?.forEach { k -> put(k, ft.optLong(k)) } }
         Card(d, fields, j.optInt("remind", 90), sorted.mapIndexed { i, p ->
             Page(p, labels?.optString(p.id)?.takeIf { it.isNotBlank() } ?: if (p.mimeType == "application/pdf") "PDF" else "Стр. ${i + 1}")
-        })
+        }, times)
     }
 }
 
@@ -179,4 +190,14 @@ fun dateMask(old: String, new: String): String {
     if (new.length < old.length) return new
     val d = new.filter(Char::isDigit).take(8)
     return buildString { d.forEachIndexed { i, c -> if (i == 2 || i == 4) append('.'); append(c) } }
+}
+
+/**
+ * Отметки времени полей после правки: изменённые поля (в том числе очищенные) получают новое время,
+ * не меньше прежних отметок карточки (часы телефона могут отставать — правка всё равно считается новее).
+ */
+fun stampFields(old: Map<String, String>, new: Map<String, String>, oldTimes: Map<String, Long>, now: Long = System.currentTimeMillis()): Map<String, Long> {
+    val stamp = maxOf(now, (oldTimes.values.maxOrNull() ?: 0L) + 1)
+    val keys = old.keys + new.keys
+    return oldTimes + keys.filter { (old[it] ?: "").trim() != (new[it] ?: "").trim() }.associateWith { stamp }
 }

@@ -61,9 +61,8 @@ object ErrorLogger {
     }
 
     private fun targetDir(context: Context): File {
-        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-            ?: context.filesDir
-        val result = File(dir, FOLDER_NAME)
+        // keeper: журнал — только во внутренней папке приложения (внешняя видна по USB и другим приложениям)
+        val result = File(context.noBackupFilesDir, FOLDER_NAME)
         result.mkdirs()
         return result
     }
@@ -73,6 +72,7 @@ object ErrorLogger {
         val time = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
         val seq = counter.getAndIncrement() % 10000
         val file = File(dir, "error-$time-$seq.log")
+        dir.listFiles()?.sortedBy { it.name }?.dropLast(50)?.forEach { it.delete() } // не больше 50 записей
         file.writeText(entry)
         trimOldFiles(dir)
     }

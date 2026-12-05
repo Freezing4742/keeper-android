@@ -137,10 +137,10 @@ fun SettingsScreen(nav: Navigator) {
 
     if (changePw) ChangePasswordDialog({ changePw = false }) { old, new ->
         scope.launch {
-            val ok = withContext(Dispatchers.Default) { app.encryptionManager.verifyPassword(old) && app.encryptionManager.changePassword(old, new) }
+            val ok = withContext(Dispatchers.Default) { app.encryptionManager.checkPassword(old) && app.encryptionManager.changePassword(old, new) }
             if (ok) {
                 app.keeperSync.updateVaultPassword(new)
-                if (app.keeperSync.state.value.connected) Toast.makeText(ctx, "Пароль изменён. На других устройствах введите новый пароль при следующей синхронизации", Toast.LENGTH_LONG).show()
+                if (app.keeperSync.state.value.connected) Toast.makeText(ctx, "Пароль изменён. На других устройствах введите новый пароль в разделе «Синхронизация»", Toast.LENGTH_LONG).show()
                 else Toast.makeText(ctx, "Пароль изменён", Toast.LENGTH_SHORT).show()
                 changePw = false
             } else Toast.makeText(ctx, "Текущий пароль неверный", Toast.LENGTH_LONG).show()
@@ -150,7 +150,7 @@ fun SettingsScreen(nav: Navigator) {
         PasswordAskDialog("Пароль для копии", "Копия шифруется паролем хранителя", { exportPw = null }) { pw ->
             exportPw = null
             scope.launch {
-                val ok = withContext(Dispatchers.Default) { app.encryptionManager.verifyPassword(pw) } && app.backupManager.exportBackupToUri(uri, pw)
+                val ok = withContext(Dispatchers.Default) { app.encryptionManager.checkPassword(pw) } && app.backupManager.exportBackupToUri(uri, pw)
                 Toast.makeText(ctx, if (ok) "Копия сохранена" else "Не удалось сохранить копию", Toast.LENGTH_LONG).show()
             }
         }

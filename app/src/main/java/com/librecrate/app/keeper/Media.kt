@@ -8,7 +8,6 @@ import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,6 +25,11 @@ object Media {
 
     /** Стереть все временные файлы (при запуске и при блокировке). */
     fun wipeTemp(ctx: Context) { tmpDir(ctx).listFiles()?.forEach { wipeFile(it) } }
+
+    /** При запуске: остатки прежних путей импорта/копий в общем кэше (могли остаться после падения процесса). */
+    fun wipeStale(ctx: Context) {
+        ctx.cacheDir.listFiles()?.filter { it.isFile && (it.name.startsWith("import_") || it.name.startsWith("backup_")) }?.forEach { wipeFile(it) }
+    }
 
     /** Затереть файл нулями целиком и удалить. */
     fun wipeFile(f: File) {
@@ -45,25 +49,33 @@ object Media {
             .getOrElse { wipeFile(f); null }
     }
 
-    /** Файл и content://-адрес для системной камеры. */
-    fun newCaptureTarget(ctx: Context): Pair<File, Uri> {
-        val f = File(tmpDir(ctx), "cap-${UUID.randomUUID()}.jpg")
-        return f to FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+    /** Прочитать картинку с учётом поворота из EXIF, уменьшить до MAX_SIDE. Ошибка чтения (нет доступа, файл исчез) — null. */
+    suspend fun loadOriented(ctx: Context, uri: Uri): Bitmap? = withContext(Dispatchers.IO) { runCatching { loadOrientedUnsafe(ctx, uri) }.getOrNull() }
+
+    /** Картинка из байтов в памяти (снимок своей камеры) с учётом поворота. */
+    suspend fun decodeOriented(bytes: ByteArray, deg: Int): Bitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_SIDE) sample *= 2
+            val b = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@runCatching null
+            if (deg == 0) b else rotate(b, deg)
+        }.getOrNull()
     }
 
-    /** Прочитать картинку с учётом поворота из EXIF, уменьшить до MAX_SIDE. */
-    suspend fun loadOriented(ctx: Context, uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
+    private fun loadOrientedUnsafe(ctx: Context, uri: Uri): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return@withContext null
+        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_SIDE) sample *= 2
         val bmp = ctx.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-        } ?: return@withContext null
+        } ?: return null
         val deg = runCatching {
             ctx.contentResolver.openInputStream(uri)?.use { ExifInterface(it).rotationDegrees } ?: 0
         }.getOrDefault(0)
-        if (deg == 0) bmp else rotate(bmp, deg)
+        return if (deg == 0) bmp else rotate(bmp, deg)
     }
 
     fun rotate(b: Bitmap, deg: Int): Bitmap =
@@ -94,12 +106,30 @@ object Media {
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })
     }
 
+    /**
+     * PDF для PdfRenderer без файла на диске: на Android 11+ — анонимный файл в памяти (memfd), иначе временный
+     * файл в keeper-tmp (вернётся вторым значением — его затирает вызывающий).
+     */
+    fun pdfDescriptor(ctx: Context, bytes: ByteArray): Pair<ParcelFileDescriptor, File?> {
+        if (android.os.Build.VERSION.SDK_INT >= 30) runCatching {
+            val fd = android.system.Os.memfd_create("keeper-pdf", 0)
+            try {
+                java.io.FileOutputStream(fd).write(bytes)
+                android.system.Os.lseek(fd, 0, android.system.OsConstants.SEEK_SET)
+                return ParcelFileDescriptor.dup(fd) to null
+            } finally { android.system.Os.close(fd) }
+        }
+        val f = File(tmpDir(ctx), "pdf-${UUID.randomUUID()}.pdf")
+        f.writeBytes(bytes)
+        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY) to f
+    }
+
     /** Отрисовать все страницы PDF в картинки. Временный файл стирается сразу после отрисовки. */
     suspend fun renderPdf(ctx: Context, bytes: ByteArray, targetWidth: Int = 2000, maxPages: Int = 60): List<Bitmap> = withContext(Dispatchers.IO) {
-        val f = File(tmpDir(ctx), "pdf-${UUID.randomUUID()}.pdf")
+        var f: File? = null
         try {
-            f.writeBytes(bytes)
-            ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            val (pfd, file) = pdfDescriptor(ctx, bytes); f = file
+            pfd.use { fd ->
                 PdfRenderer(fd).use { r ->
                     (0 until minOf(r.pageCount, maxPages)).map { i ->
                         r.openPage(i).use { p ->
@@ -113,8 +143,10 @@ object Media {
                     }
                 }
             }
+        } catch (e: Exception) {
+            emptyList() // PDF с паролем или повреждённый — без превью
         } finally {
-            runCatching { f.writeBytes(ByteArray(minOf(bytes.size, 1 shl 20))); f.delete() }
+            f?.let { wipeFile(it) }
         }
     }
 }

@@ -17,7 +17,7 @@ import java.util.Locale
  * Минимальный клиент облака MEGA на прямых вызовах JSON-API (без MEGA SDK).
  * Протокол сверен с go-mega (github.com/t3rm1n4l/go-mega) и megajs (github.com/qgustavor/mega), MIT.
  *
- * Все функции блокирующие — вызывать из Dispatchers.IO. Файлы держатся в памяти целиком.
+ * Все функции блокирующие — вызывать из Dispatchers.IO. uploadFile/downloadToFile держат в памяти одну часть файла.
  *
  * @param http транспорт: POST при body != null, иначе GET; вернуть тело ответа, при HTTP-ошибке
  *   бросить IOException (лучше [MegaHttpException]). По умолчанию — HttpURLConnection с решением
@@ -146,10 +146,10 @@ class MegaClient(
         fetchTree().nodes.filter { it.parent == folderHandle }.sortedBy { it.name }
 
     /** Загрузить файл; одноимённые файлы в папке после успешной загрузки удаляются (замена). */
-    fun upload(folderHandle: String, name: String, data: ByteArray): MegaNode {
+    fun upload(folderHandle: String, name: String, data: ByteArray, replace: List<MegaNode>? = null): MegaNode {
         val mk = requireKey()
         require(name.isNotEmpty()) { "empty file name" }
-        val old = list(folderHandle).filter { !it.isFolder && it.name == name }
+        val old = replace ?: list(folderHandle).filter { !it.isFolder && it.name == name }
 
         val key = MegaCrypto.randomBytes(16)
         val nonce = MegaCrypto.randomBytes(8)
@@ -215,6 +215,121 @@ class MegaClient(
         return MegaCrypto.decryptFile(nodeKey, cipherText)
     }
 
+    /** Папка по пути (недостающие создаются), её содержимое и корзина — за одно чтение дерева. */
+    class Folder(val handle: String, val children: List<MegaNode>, val rubbish: String?, val rubbishChildren: List<MegaNode>)
+
+    fun openFolder(path: String): Folder {
+        val segs = path.split('/').map { it.trim() }.filter { it.isNotEmpty() }
+        val tree = fetchTree()
+        var cur = tree.root
+        val created = ArrayList<MegaNode>()
+        for (seg in segs) {
+            val existing = tree.nodes.filter { it.isFolder && it.parent == cur && it.name == seg }.minByOrNull { it.mtime }
+            cur = existing?.handle ?: createFolder(cur, seg).also { created += it }.handle
+        }
+        val rb = tree.rubbish
+        return Folder(cur, tree.nodes.filter { it.parent == cur }.sortedBy { it.name }, rb,
+            if (rb == null) emptyList() else tree.nodes.filter { it.parent == rb })
+    }
+
+    /**
+     * Загрузить файл с диска по частям (в памяти — один чанк, не весь файл). Прежние версии [replace]
+     * переносятся в корзину MEGA; в корзине остаются [keepInRubbish] последних одноимённых копий.
+     */
+    fun uploadFile(folder: Folder, name: String, file: java.io.File, replace: List<MegaNode>, keepInRubbish: Int = 2): MegaNode {
+        val mk = requireKey()
+        require(name.isNotEmpty()) { "empty file name" }
+        val size = file.length()
+        if (size == 0L) return upload(folder.handle, name, ByteArray(0), replace)
+        val key = MegaCrypto.randomBytes(16)
+        val nonce = MegaCrypto.randomBytes(8)
+        val u = apiObject(
+            JSONObject().put("a", "u").put("ssl", 2).put("s", size).put("ms", 0).put("r", 0).put("e", 0).put("v", 2),
+        )
+        val pUrl = u.optString("p", "")
+        if (!pUrl.startsWith("http")) throw MegaException(MegaException.BAD_RESPONSE, "MEGA не дал адрес загрузки")
+        val url = httpsify(pUrl)
+        val mac = MegaCrypto.MacStream(key, nonce)
+        var token: ByteArray? = null
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            for ((pos, sz) in MegaCrypto.chunkSizes(size)) {
+                val plain = ByteArray(sz)
+                raf.seek(pos); raf.readFully(plain)
+                mac.addChunk(plain, 0, sz)
+                val resp = uploadChunk("$url/$pos", MegaCrypto.ctrAt(key, nonce, pos, plain))
+                plain.fill(0)
+                if (resp.isNotEmpty()) token = resp
+            }
+        }
+        val handle = completionHandle(token ?: throw MegaException(MegaException.BAD_RESPONSE, "MEGA не вернул код завершения загрузки"))
+        val nodeKey = MegaCrypto.packFileKey(key, nonce, mac.finish())
+        val n = JSONObject()
+            .put("h", handle).put("t", 0)
+            .put("a", MegaCrypto.encryptAttr(key, JSONObject().put("n", name)))
+            .put("k", b64e(MegaCrypto.ecbEncrypt(mk, nodeKey)))
+        val res = apiObject(JSONObject().put("a", "p").put("t", folder.handle).put("n", JSONArray().put(n)).put("i", MegaCrypto.requestTag()))
+        val node = firstNode(res, mk)
+        // прежние версии — в корзину (сбой тут не отменяет загрузку; дубли уберёт следующая загрузка)
+        val rb = folder.rubbish
+        for (o in replace) {
+            try { if (rb != null) trash(o.handle, rb) else delete(o.handle) } catch (_: MegaException) {}
+        }
+        if (rb != null) {
+            val keepOld = (keepInRubbish - replace.size).coerceAtLeast(0)
+            folder.rubbishChildren.filter { !it.isFolder && it.name == name }.sortedByDescending { it.mtime }.drop(keepOld)
+                .forEach { try { delete(it.handle) } catch (_: MegaException) {} }
+        }
+        return node
+    }
+
+    /** Скачать файл в [out] по диапазонам, расшифровывая и сверяя MAC по ходу. При ошибке [out] удаляется. */
+    fun downloadToFile(node: MegaNode, out: java.io.File) {
+        requireKey()
+        if (node.isFolder) throw MegaException(-2, "Нельзя скачать папку")
+        val nodeKey = b64d(node.key)
+        if (nodeKey.size != 32) throw MegaException(MegaException.KEY_FAILED, "У файла нет ключа расшифровки")
+        val g = apiObject(JSONObject().put("a", "g").put("g", 1).put("n", node.handle).put("ssl", 2))
+        val e = g.optInt("e", 0)
+        if (e < 0) throw MegaException.of(e)
+        val size = g.optLong("s", -1)
+        if (size < 0) throw MegaException(MegaException.BAD_RESPONSE, "Недопустимый размер файла")
+        if (size == 0L) { out.writeBytes(ByteArray(0)); return }
+        val gv = g.opt("g")
+        if (gv !is String || !gv.startsWith("http")) throw MegaException(MegaException.BAD_RESPONSE, "MEGA не дал адрес скачивания (возможно, превышен лимит)")
+        val base = httpsify(gv)
+        val key = MegaCrypto.fileAesKey(nodeKey)
+        val nonce = nodeKey.copyOfRange(16, 24)
+        val mac = MegaCrypto.MacStream(key, nonce)
+        val chunks = MegaCrypto.chunkSizes(size)
+        try {
+            java.io.FileOutputStream(out).use { os ->
+                var i = 0
+                while (i < chunks.size) {
+                    val start = chunks[i].first
+                    var len = 0L; var j = i
+                    while (j < chunks.size && (j == i || len + chunks[j].second <= RANGE_MAX)) { len += chunks[j].second; j++ }
+                    val ct = transfer("$base/$start-${start + len - 1}", null)
+                    if (ct.size.toLong() != len) throw MegaException(MegaException.BAD_RESPONSE, "Скачан неполный файл")
+                    val pt = MegaCrypto.ctrAt(key, nonce, start, ct)
+                    var off = 0
+                    for (k in i until j) { mac.addChunk(pt, off, chunks[k].second); off += chunks[k].second }
+                    os.write(pt); pt.fill(0)
+                    i = j
+                }
+                os.fd.sync()
+            }
+            if (!java.security.MessageDigest.isEqual(mac.finish(), nodeKey.copyOfRange(24, 32))) {
+                throw MegaException(MegaException.MAC_MISMATCH, "Файл из MEGA повреждён: контрольная сумма (MAC) не сошлась")
+            }
+        } catch (t: Throwable) { out.delete(); throw t }
+    }
+
+    /** Перенести узел в корзину MEGA (команда m): прежняя версия остаётся на случай отката. */
+    fun trash(handle: String, rubbish: String) {
+        requireKey()
+        api(JSONObject().put("a", "m").put("n", handle).put("t", rubbish).put("i", MegaCrypto.requestTag()))
+    }
+
     /** Удалить узел насовсем (команда d, минуя корзину). */
     fun delete(handle: String) {
         requireKey()
@@ -230,20 +345,22 @@ class MegaClient(
 
     // ================================================================ внутреннее
 
-    private class Tree(val root: String, val nodes: List<MegaNode>)
+    private class Tree(val root: String, val nodes: List<MegaNode>, val rubbish: String? = null)
 
     private fun fetchTree(): Tree {
         val mk = requireKey()
         val res = apiObject(JSONObject().put("a", "f").put("c", 1))
         val arr = res.optJSONArray("f") ?: throw MegaException(MegaException.BAD_RESPONSE, "Нет списка файлов в ответе MEGA")
         var root: String? = null
+        var rubbish: String? = null
         val nodes = ArrayList<MegaNode>(arr.length())
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
             if (item.optInt("t", -1) == TYPE_ROOT) root = item.optString("h")
+            if (item.optInt("t", -1) == TYPE_RUBBISH) rubbish = item.optString("h")
             parseNode(item, mk)?.let { nodes += it }
         }
-        return Tree(root ?: throw MegaException(MegaException.BAD_RESPONSE, "В ответе MEGA нет корня облака"), nodes)
+        return Tree(root ?: throw MegaException(MegaException.BAD_RESPONSE, "В ответе MEGA нет корня облака"), nodes, rubbish)
     }
 
     private fun createFolder(parent: String, name: String): MegaNode {
@@ -420,6 +537,9 @@ class MegaClient(
         internal const val TYPE_FILE = 0
         internal const val TYPE_FOLDER = 1
         internal const val TYPE_ROOT = 2
+        internal const val TYPE_RUBBISH = 4
+        /** Скачивание идёт диапазонами не больше этого (память на часть, а не на весь файл). */
+        internal const val RANGE_MAX = 4L shl 20
 
         private const val MAX_RETRIES = 6
         private const val TRANSFER_RETRIES = 4

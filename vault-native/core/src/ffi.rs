@@ -478,6 +478,62 @@ impl DbHandle {
         )
     }
 
+    /// keeper: снять копию хранилища прямо в файл. Под замком handle — ни одна запись в базу или
+    /// в каталог файлов не идёт одновременно, поэтому копия согласована (база и файлы одного момента).
+    /// Результат пишется во временный файл и переименовывается — без копий в памяти JVM.
+    pub fn export_backup_file(
+        &self,
+        encryption_dir: String,
+        database_dir: String,
+        files_dir: String,
+        vault_password: String,
+        out_path: String,
+    ) -> Result<u64, crate::error::Error> {
+        let data = {
+            let state = self
+                .inner
+                .lock()
+                .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+            state
+                .conn
+                .as_ref()
+                .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+            crate::vault_ops::export_vault_dirs(
+                std::path::Path::new(&encryption_dir),
+                std::path::Path::new(&database_dir),
+                std::path::Path::new(&files_dir),
+                &vault_password,
+            )?
+        };
+        write_file_atomic(std::path::Path::new(&out_path), &data)?;
+        Ok(data.len() as u64)
+    }
+
+    /// keeper: слить копию из файла (без передачи содержимого через JVM).
+    pub fn merge_backup_file(
+        &self,
+        base_dir: String,
+        backup_path: String,
+        backup_password: String,
+    ) -> Result<crate::merge::MergeStats, crate::error::Error> {
+        let data = std::fs::read(&backup_path)?;
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        crate::vault_ops::merge_backup_to_vault(
+            std::path::Path::new(&base_dir),
+            conn,
+            state.encryption_key.as_ref().map(|k| k.as_slice()),
+            &data,
+            &backup_password,
+        )
+    }
+
     pub fn list_documents_filtered(
         &self,
         limit: i64,
@@ -1052,6 +1108,38 @@ pub fn restore_backup_to_dir(
         std::path::Path::new(&database_dir),
         std::path::Path::new(&files_dir),
     )
+}
+
+/// keeper: восстановить хранилище из файла копии (содержимое не проходит через JVM).
+#[uniffi::export]
+pub fn restore_backup_file_to_dir(
+    backup_path: String,
+    vault_password: String,
+    encryption_dir: String,
+    database_dir: String,
+    files_dir: String,
+) -> Result<(), crate::error::Error> {
+    let data = std::fs::read(&backup_path)?;
+    crate::vault_ops::restore_backup_to_dirs(
+        &data,
+        &vault_password,
+        std::path::Path::new(&encryption_dir),
+        std::path::Path::new(&database_dir),
+        std::path::Path::new(&files_dir),
+    )
+}
+
+/// Запись через временный файл рядом и переименование: читатель не увидит половину файла.
+fn write_file_atomic(path: &std::path::Path, data: &[u8]) -> Result<(), crate::error::Error> {
+    use std::io::Write;
+    let tmp = path.with_extension("part");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
 }
 
 #[uniffi::export]

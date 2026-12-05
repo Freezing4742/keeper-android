@@ -74,6 +74,42 @@ internal object MegaCrypto {
         return cipher("AES/CTR/NoPadding", Cipher.ENCRYPT_MODE, key, iv).doFinal(data)
     }
 
+    /** AES-CTR MEGA с позиции pos (кратна 16): счётчик = pos / 16. Для потоковой обработки по частям. */
+    fun ctrAt(key: ByteArray, nonce: ByteArray, pos: Long, data: ByteArray): ByteArray {
+        require(pos % 16 == 0L) { "CTR position must be block-aligned" }
+        val iv = ByteArray(16)
+        System.arraycopy(nonce, 0, iv, 0, 8)
+        val ctr = pos / 16
+        for (i in 0 until 8) iv[15 - i] = (ctr ushr (8 * i)).toByte()
+        return cipher("AES/CTR/NoPadding", Cipher.ENCRYPT_MODE, key, iv).doFinal(data)
+    }
+
+    /**
+     * Мета-MAC файла по частям (тот же результат, что [fileMac]): чанки подаются по порядку,
+     * границы — [chunkSizes]. Пустой файл — ни одного чанка.
+     */
+    class MacStream(key: ByteArray, nonce: ByteArray) {
+        private val ecb = cipher("AES/ECB/NoPadding", Cipher.ENCRYPT_MODE, key)
+        private val cbc = Cipher.getInstance("AES/CBC/NoPadding")
+        private val keySpec = SecretKeySpec(key, "AES")
+        private val iv = ByteArray(16).also { System.arraycopy(nonce, 0, it, 0, 8); System.arraycopy(nonce, 0, it, 8, 8) }
+        private var acc = ByteArray(16)
+        private var chunks = 0
+
+        fun addChunk(buf: ByteArray, off: Int, len: Int) {
+            cbc.init(Cipher.ENCRYPT_MODE, keySpec, IvParameterSpec(iv))
+            val padded = padTo(buf.copyOfRange(off, off + len), 16)
+            val out = cbc.doFinal(padded)
+            acc = ecb.doFinal(xor(acc, out.copyOfRange(out.size - 16, out.size)))
+            chunks++
+        }
+
+        fun finish(): ByteArray {
+            if (chunks == 0) acc = ecb.doFinal(acc)
+            return condense(acc)
+        }
+    }
+
     /** paddnull из go-mega: дополнить нулями до кратного q. */
     fun padTo(b: ByteArray, q: Int): ByteArray {
         val rem = b.size % q

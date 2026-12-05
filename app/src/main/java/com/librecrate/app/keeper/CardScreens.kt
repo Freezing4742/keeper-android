@@ -4,6 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -29,6 +32,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +61,7 @@ fun CategoryScreen(nav: Navigator, catId: String) {
     var menu by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
-    if (pair == null) { Screen {}; return }
+    if (pair == null) { LaunchedEffect(Unit) { if (nav.top == Route.Category(catId)) nav.back() }; Screen {}; return } // категорию удалили (например, на другом устройстве)
     val (def, col) = pair
     val all = snap.cards.filter { it.categoryId == catId }.sortedWith(compareBy({ it.isExpired }, { it.title.lowercase() }))
     val expired = all.count { it.isExpired }
@@ -115,8 +119,21 @@ fun copySecret(ctx: Context, label: String, value: String) {
         putBoolean(if (Build.VERSION.SDK_INT >= 33) android.content.ClipDescription.EXTRA_IS_SENSITIVE else "android.content.extra.IS_SENSITIVE", true)
     }
     cm.setPrimaryClip(clip)
-    if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, "Скопировано", Toast.LENGTH_SHORT).show()
+    if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, "Скопировано · очистится через минуту", Toast.LENGTH_SHORT).show()
+    // через минуту убрать из буфера, если там всё ещё наш номер
+    val stamp = SystemClock.elapsedRealtime()
+    lastCopy = stamp
+    Handler(Looper.getMainLooper()).postDelayed({
+        if (lastCopy != stamp) return@postDelayed
+        runCatching {
+            val cur = cm.primaryClip
+            val ours = cur != null && cur.itemCount > 0 && cur.getItemAt(0).text?.toString() == value
+            if (ours) { if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", "")) }
+        }
+    }, 60_000)
 }
+
+@Volatile private var lastCopy = 0L
 
 @Composable
 fun CardScreen(nav: Navigator, cardId: String) {
@@ -126,7 +143,7 @@ fun CardScreen(nav: Navigator, cardId: String) {
     val snap by app.keeperStore.snapshot.collectAsState(initial = null)
     var del by remember { mutableStateOf(false) }
     val s = snap ?: run { Screen {}; return }
-    val card = s.cards.firstOrNull { it.id == cardId } ?: run { Screen {}; return }
+    val card = s.cards.firstOrNull { it.id == cardId } ?: run { LaunchedEffect(Unit) { if (nav.top == Route.CardView(cardId)) nav.back() }; Screen {}; return }
     val def = s.categories.firstOrNull { it.second.id == card.categoryId }?.first ?: BASE_CATEGORIES.last()
 
     Screen {
@@ -172,7 +189,7 @@ fun CardScreen(nav: Navigator, cardId: String) {
                                     if (d < 0) Color(0xFF3E4C66) else if (card.isExpiringSoon) Color(0xFF8A4300) else Green) }
                             }
                             if (f.key in setOf("number", "vin", "plate", "owner_lat") || f.kind == FieldKind.MULTILINE) Box(
-                                Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Soft).clickable(onClickLabel = "Скопировать ${f.label}") { copySecret(ctx, f.label, v) },
+                                Modifier.size(48.dp).padding(5.dp).clip(RoundedCornerShape(10.dp)).background(Soft).clickable(onClickLabel = "Скопировать ${f.label}", role = androidx.compose.ui.semantics.Role.Button) { copySecret(ctx, f.label, v) },
                                 contentAlignment = Alignment.Center,
                             ) { Icon(Ic.copy, "Скопировать ${f.label}", tint = Blue2, modifier = Modifier.size(16.dp)) }
                         }
@@ -182,7 +199,7 @@ fun CardScreen(nav: Navigator, cardId: String) {
             }
             if (card.expires != null) WhiteCard {
                 Row(Modifier.padding(16.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (card.remindDays > 0) "Напомнить за ${card.remindDays} дн. до конца" else "Без напоминания", style = txt(14, 700), modifier = Modifier.weight(1f))
+                    Text(if (card.remindDays > 0) "Предупреждение в приложении за ${card.remindDays} дн. до конца" else "Без предупреждения", style = txt(14, 700), modifier = Modifier.weight(1f))
                     Check(card.remindDays > 0)
                 }
             }

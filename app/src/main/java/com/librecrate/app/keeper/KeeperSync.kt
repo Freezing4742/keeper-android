@@ -4,14 +4,12 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import com.librecrate.app.data.vault.VaultRepository
 import com.librecrate.app.domain.BackupManager
 import com.librecrate.app.sync.mega.MegaClient
 import com.librecrate.app.sync.mega.MegaException
 import com.librecrate.app.sync.mega.MegaNode
+import com.librecrate.app.data.encryption.EncryptionManager
 import com.librecrate.app.sync.mega.MegaSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,30 +20,37 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.security.KeyStore
+import java.security.SecureRandom
 import java.util.UUID
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
+import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
- * Синхронизация через MEGA. В облако уходит только резервная копия LibreCrate (vault.lcv): база и файлы внутри уже
- * зашифрованы, а сам контейнер — ключом из пароля хранителя (Argon2id). MEGA сверху шифрует своим ключом.
- * Порядок: скачать чужую копию → слить (побеждает более свежая правка) → применить удаления → выгрузить свою.
- * Если пока шла выгрузка другое устройство успело обновить копию — повторяем слияние (до 3 раз).
+ * Синхронизация через MEGA. У каждого устройства свой файл копии vault-<id>.lcv: устройство пишет только свой,
+ * а чужие скачивает и сливает (побеждает более свежая правка), затем применяет удаления. Два телефона больше
+ * не затирают копии друг друга. В облако уходит резервная копия LibreCrate: база и файлы внутри уже зашифрованы,
+ * сам контейнер — ключом из пароля хранителя (Argon2id); MEGA сверху шифрует своим ключом.
+ * Прежние версии своей копии уходят в корзину MEGA (две последние сохраняются).
+ *
+ * Пароль хранителя (нужен, чтобы шифровать копию без участия человека) и сессия MEGA хранятся зашифрованными
+ * ключом самого хранилища — без пароля или отпечатка их не прочитать, даже имея доступ к файлам приложения.
+ * Лежат в noBackupFilesDir: в резервные копии и в MEGA не попадают.
  */
 class KeeperSync(
     private val ctx: Context,
     private val vault: VaultRepository,
     private val backup: BackupManager,
     private val store: KeeperStore,
+    private val keys: EncryptionManager,
 ) {
     companion object {
         const val FOLDER = "Хранитель"
-        const val VAULT_NAME = "vault.lcv"
+        private const val LEGACY_NAME = "vault.lcv"
+        private const val COPY_PREFIX = "vault-"
+        private const val COPY_EXT = ".lcv"
         private const val DEV_PREFIX = "dev-"
-        private const val SECRET_ALIAS = "keeper_sync_v1"
     }
 
     data class Device(val id: String, val name: String, val at: Long, val docs: Int, val self: Boolean)
@@ -54,6 +59,10 @@ class KeeperSync(
         val lastAt: Long = 0, val lastError: String? = null, val used: Long = 0, val total: Long = 0,
         val vaultBytes: Long = 0, val devices: List<Device> = emptyList(),
         val autoOnChange: Boolean = true, val intervalMin: Int = 15, val wifiOnly: Boolean = true,
+        /** Пароль копии в облаке не подходит: на другом устройстве сменили пароль хранителя. */
+        val needsCloudPassword: Boolean = false,
+        /** Сколько документов удалено здесь по удалению на другом устройстве (за последнюю синхронизацию). */
+        val removedByOthers: Int = 0,
     )
 
     private val p = ctx.getSharedPreferences("keeper_sync", Context.MODE_PRIVATE)
@@ -61,17 +70,24 @@ class KeeperSync(
     private val _state = MutableStateFlow(loadState())
     val state: StateFlow<State> = _state.asStateFlow()
 
+    init {
+        // прежний формат хранил секреты под ключом Keystore без защиты — убрать
+        if (p.contains("session") || p.contains("vaultPw")) p.edit().remove("session").remove("vaultPw").putBoolean("connected", false).apply()
+    }
+
     private fun loadState() = State(
-        connected = p.contains("session"), email = p.getString("email", "") ?: "", lastAt = p.getLong("lastAt", 0),
+        connected = p.getBoolean("connected", false) && secretFile().exists(), email = p.getString("email", "") ?: "", lastAt = p.getLong("lastAt", 0),
         lastError = p.getString("lastError", null), used = p.getLong("used", 0), total = p.getLong("total", 0),
         vaultBytes = p.getLong("vaultBytes", 0), devices = parseDevices(p.getString("devices", null)),
         autoOnChange = p.getBoolean("autoOnChange", true), intervalMin = p.getInt("intervalMin", 15), wifiOnly = p.getBoolean("wifiOnly", true),
+        needsCloudPassword = p.getBoolean("needsCloudPassword", false), removedByOthers = p.getInt("removedByOthers", 0),
     )
 
     val deviceId: String get() = p.getString("deviceId", null) ?: UUID.randomUUID().toString().also { p.edit().putString("deviceId", it).apply() }
     var deviceName: String
         get() = p.getString("deviceName", null) ?: (Build.MANUFACTURER.replaceFirstChar { it.uppercase() } + " " + Build.MODEL)
-        set(v) { p.edit().putString("deviceName", v.trim()).apply() }
+        set(v) { p.edit().putString("deviceName", v.trim()).putBoolean("devDirty", true).apply() }
+    private val myName get() = "$COPY_PREFIX$deviceId$COPY_EXT"
 
     fun setOptions(autoOnChange: Boolean? = null, intervalMin: Int? = null, wifiOnly: Boolean? = null) {
         p.edit().apply {
@@ -80,47 +96,93 @@ class KeeperSync(
         _state.value = loadState()
     }
 
-    fun markDirty() { p.edit().putBoolean("dirty", true).apply() }
+    fun clearRemovedNotice() { p.edit().putInt("removedByOthers", 0).apply(); _state.value = loadState() }
+
+    private fun dirty() = store.generation() != p.getLong("syncedGen", -1)
 
     // ------------------------------------------------------------------ вход / выход
 
-    /** Подключить MEGA. vaultPassword — пароль хранителя (нужен, чтобы шифровать копию без участия пользователя). */
+    /** Подключить MEGA (хранилище открыто). vaultPassword — пароль хранителя (уже проверен вызывающим). */
     suspend fun connect(email: String, password: String, twoFa: String?, vaultPassword: String) = withContext(Dispatchers.IO) {
         val client = MegaClient()
         val s = client.login(email.trim(), password, twoFa?.trim()?.takeIf { it.isNotEmpty() })
-        p.edit().putString("session", seal(s.toJson())).putString("vaultPw", seal(vaultPassword)).putString("email", email.trim())
-            .remove("remoteHandle").putBoolean("dirty", true).remove("lastError").apply()
+        saveSecrets(Secrets(s.toJson(), vaultPassword))
+        p.edit().putBoolean("connected", true).putString("email", email.trim()).remove("seen").putLong("syncedGen", -1)
+            .remove("lastError").putBoolean("needsCloudPassword", false).apply()
         _state.value = loadState()
     }
 
     suspend fun disconnect() = withContext(Dispatchers.IO) {
-        runCatching { client()?.logout() }
-        p.edit().remove("session").remove("vaultPw").remove("email").remove("remoteHandle").remove("devices")
-            .remove("used").remove("total").remove("lastError").apply()
+        runCatching { client(secrets())?.logout() }
+        wipeSecrets()
+        p.edit().putBoolean("connected", false).remove("email").remove("seen").remove("devices")
+            .remove("used").remove("total").remove("lastError").remove("needsCloudPassword").apply()
         _state.value = loadState()
     }
 
-    /** Пароль хранителя сменили на этом телефоне — запомнить новый для синхронизации. */
-    fun updateVaultPassword(newPassword: String) { if (p.contains("session")) p.edit().putString("vaultPw", seal(newPassword)).putBoolean("dirty", true).apply() }
+    /** Пароль хранителя сменили на этом телефоне — запомнить новый для синхронизации и выгрузить копию под ним. */
+    fun updateVaultPassword(newPassword: String) {
+        val sec = secrets() ?: return
+        saveSecrets(sec.copy(vaultPw = newPassword))
+        p.edit().putLong("syncedGen", -1).putBoolean("needsCloudPassword", false).apply()
+        _state.value = loadState()
+    }
 
-    /** Новый телефон: скачать копию из MEGA и восстановить хранилище (локального ещё нет). */
-    suspend fun restoreFromCloud(email: String, password: String, twoFa: String?, vaultPassword: String): String? = withContext(Dispatchers.IO) {
+    /**
+     * Пароль хранителя сменили на другом устройстве: копии в облаке под новым паролем. Проверяем его на одной из
+     * чужих копий, затем меняем пароль здесь (oldLocal — текущий пароль этого телефона) и запоминаем для синхронизации.
+     */
+    suspend fun adoptCloudPassword(oldLocal: String, newPassword: String): String? = withContext(Dispatchers.IO) {
+        val sec = secrets() ?: return@withContext "MEGA не подключена"
+        if (!keys.checkPassword(oldLocal)) return@withContext "Неверный текущий пароль этого телефона"
         try {
-            val client = MegaClient()
+            val client = client(sec) ?: return@withContext "MEGA не подключена"
+            val folder = client.openFolder(FOLDER)
+            val other = copies(folder).firstOrNull { it.name != myName } ?: return@withContext "В MEGA нет копий других устройств"
+            val tmp = File(Media.tmpDir(ctx), "probe-${UUID.randomUUID()}.lcv")
+            try {
+                client.downloadToFile(other, tmp)
+                when (val r = store.exclusive { vault.mergeBackupFile(tmp, newPassword) }) {
+                    is VaultRepository.MergeOutcome.Ok -> {}
+                    VaultRepository.MergeOutcome.WrongPassword -> return@withContext "Этот пароль не подходит и к копии в облаке"
+                    is VaultRepository.MergeOutcome.Failed -> return@withContext "Не удалось открыть копию: ${r.reason}"
+                }
+            } finally { Media.wipeFile(tmp) }
+            if (!keys.changePassword(oldLocal, newPassword)) return@withContext "Не удалось сменить пароль на этом телефоне"
+            updateVaultPassword(newPassword)
+            null
+        } catch (e: MegaException) { e.message ?: "Ошибка MEGA" }
+    }
+
+    /**
+     * Новый телефон: скачать самую свежую копию из MEGA, восстановить хранилище, открыть его (onRestored — проверка
+     * пароля и открытие базы вызывающим), затем слить копии остальных устройств и запомнить вход в MEGA.
+     */
+    suspend fun restoreFromCloud(email: String, password: String, twoFa: String?, vaultPassword: String, onRestored: suspend () -> Boolean): String? = withContext(Dispatchers.IO) {
+        val client = MegaClient()
+        try {
             val s = client.login(email.trim(), password, twoFa?.trim()?.takeIf { it.isNotEmpty() })
-            val folder = client.ensureFolder(FOLDER)
-            val node = client.list(folder).firstOrNull { !it.isFolder && it.name == VAULT_NAME }
-                ?: return@withContext "В MEGA нет копии хранителя (папка /$FOLDER пуста)"
+            val folder = client.openFolder(FOLDER)
+            val all = copies(folder).sortedByDescending { it.mtime }
+            val first = all.firstOrNull() ?: return@withContext "В MEGA нет копии хранителя (папка /$FOLDER пуста)"
             val tmp = File(Media.tmpDir(ctx), "restore-${UUID.randomUUID()}.lcv")
             try {
-                tmp.writeBytes(client.download(node))
-                if (!backup.importBackup(tmp, vaultPassword)) return@withContext "Не удалось открыть копию — проверьте пароль хранителя"
-            } finally { tmp.delete() }
-            p.edit().putString("session", seal(s.toJson())).putString("vaultPw", seal(vaultPassword)).putString("email", email.trim())
-                .putString("remoteHandle", node.handle).putBoolean("dirty", false).apply()
+                client.downloadToFile(first, tmp)
+                if (!backup.restoreBackupFile(tmp, vaultPassword)) return@withContext "Не удалось открыть копию — проверьте пароль хранителя"
+            } finally { Media.wipeFile(tmp) }
+            if (!onRestored()) return@withContext "Копия восстановлена, но пароль не подошёл"
+            saveSecrets(Secrets(s.toJson(), vaultPassword))
+            p.edit().putBoolean("connected", true).putString("email", email.trim()).putString("seen", JSONObject().put(first.name, first.handle).toString())
+                .putLong("syncedGen", -1).apply()
             _state.value = loadState()
             null
-        } catch (e: MegaException) { e.message ?: "Ошибка MEGA" } catch (e: Exception) { "Ошибка: ${e.message}" }
+        } catch (e: MegaException) {
+            runCatching { client.logout() }
+            e.message ?: "Ошибка MEGA"
+        } catch (e: Exception) {
+            runCatching { client.logout() }
+            "Ошибка: ${e.javaClass.simpleName}"
+        }
     }
 
     // ------------------------------------------------------------------ синхронизация
@@ -135,58 +197,101 @@ class KeeperSync(
 
     /** Возвращает текст ошибки или null. manual = нажата кнопка (игнорирует «только Wi-Fi»). */
     suspend fun syncNow(manual: Boolean = false): String? = mutex.withLock {
-        if (!p.contains("session")) return@withLock "MEGA не подключена"
+        if (!state.value.connected) return@withLock "MEGA не подключена"
         if (!vault.isOpen()) return@withLock "Хранилище заблокировано"
         if (!manual && !canRunNow()) return@withLock null
         _state.value = _state.value.copy(busy = true)
-        val err = withContext(Dispatchers.IO) { runCatching { doSync() }.fold({ null }, { e ->
-            when (e) { is MegaException -> e.message ?: "Ошибка MEGA"; else -> "Ошибка синхронизации: ${e.message}" }
-        }) }
-        p.edit().apply { if (err == null) { putLong("lastAt", System.currentTimeMillis()); remove("lastError") } else putString("lastError", err) }.apply()
-        _state.value = loadState()
+        var err: String? = null
+        try {
+            withContext(Dispatchers.IO) { doSync() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: MegaException) {
+            err = e.message ?: "Ошибка MEGA"
+        } catch (e: SyncProblem) {
+            err = e.message
+        } catch (e: OutOfMemoryError) {
+            err = "Не хватило памяти для копии — освободите память телефона"
+        } catch (e: Exception) {
+            err = "Ошибка синхронизации: ${e.javaClass.simpleName}"
+        } finally {
+            p.edit().apply { if (err == null) { putLong("lastAt", System.currentTimeMillis()); remove("lastError") } else putString("lastError", err) }.apply()
+            _state.value = loadState()
+        }
         err
     }
 
+    private class SyncProblem(msg: String) : Exception(msg)
+
+    private fun copies(f: MegaClient.Folder) = f.children.filter { !it.isFolder && (it.name == LEGACY_NAME || (it.name.startsWith(COPY_PREFIX) && it.name.endsWith(COPY_EXT))) }
+
     private suspend fun doSync() {
-        val client = client() ?: throw IllegalStateException("MEGA не подключена")
-        val pw = open(p.getString("vaultPw", null)) ?: throw IllegalStateException("Нет пароля хранителя для синхронизации — подключите MEGA заново")
-        val folder = client.ensureFolder(FOLDER)
-        repeat(3) { attempt ->
-            val nodes = client.list(folder)
-            val remote = nodes.firstOrNull { !it.isFolder && it.name == VAULT_NAME }
-            val known = p.getString("remoteHandle", null)
-            if (remote != null && remote.handle != known) {
-                val data = client.download(remote)
-                vault.mergeBackup(data, pw)
-                    ?: throw IllegalStateException("Не удалось открыть копию из MEGA. Если пароль хранителя меняли на другом устройстве — введите здесь тот же новый пароль")
-                store.applyTombstones()
-                p.edit().putString("remoteHandle", remote.handle).apply()
-            }
-            val dirty = p.getBoolean("dirty", false) || remote == null
-            if (dirty) {
-                // не затираем копию, которую другое устройство обновило, пока мы сливали
-                val again = client.list(folder).firstOrNull { !it.isFolder && it.name == VAULT_NAME }
-                if (again != null && again.handle != p.getString("remoteHandle", null) && attempt < 2) return@repeat
-                val tmp = File(Media.tmpDir(ctx), "export-${UUID.randomUUID()}.lcv")
-                try {
-                    if (!backup.exportBackup(tmp, pw)) throw IllegalStateException("Не удалось подготовить копию")
-                    val node = client.upload(folder, VAULT_NAME, tmp.readBytes())
-                    p.edit().putString("remoteHandle", node.handle).putBoolean("dirty", false).putLong("vaultBytes", tmp.length()).apply()
-                } finally { tmp.delete() }
-            } else remote?.let { p.edit().putLong("vaultBytes", it.size).apply() }
-            publishDevice(client, folder, nodes)
-            runCatching { client.quota() }.getOrNull()?.let { (u, t) -> p.edit().putLong("used", u).putLong("total", t).apply() }
-            return
+        val sec = secrets() ?: throw SyncProblem("Нет данных входа в MEGA — подключите заново")
+        val client = client(sec) ?: throw SyncProblem("MEGA не подключена")
+        val folder = client.openFolder(FOLDER)
+        val seen = runCatching { JSONObject(p.getString("seen", "{}")!!) }.getOrDefault(JSONObject())
+
+        // 1. Чужие копии, изменившиеся с прошлого раза: скачать и слить (под замком хранителя — правки ждут)
+        var changedHere = false
+        for (n in copies(folder).filter { it.name != myName && seen.optString(it.name) != it.handle }) {
+            val tmp = File(Media.tmpDir(ctx), "in-${UUID.randomUUID()}.lcv")
+            try {
+                client.downloadToFile(n, tmp)
+                when (val r = store.exclusive { vault.mergeBackupFile(tmp, sec.vaultPw) }) {
+                    is VaultRepository.MergeOutcome.Ok -> if (r.stats.documentsAdded + r.stats.documentsUpdated > 0u || r.stats.collectionsAdded > 0u) changedHere = true
+                    VaultRepository.MergeOutcome.WrongPassword -> {
+                        p.edit().putBoolean("needsCloudPassword", true).apply()
+                        throw SyncProblem("Копия другого устройства под другим паролем — на нём сменили пароль хранителя. Введите новый пароль в разделе синхронизации")
+                    }
+                    is VaultRepository.MergeOutcome.Failed -> throw SyncProblem("Не удалось слить копию устройства (${r.reason})")
+                }
+            } finally { Media.wipeFile(tmp) }
+            seen.put(n.name, n.handle)
+            p.edit().putString("seen", seen.toString()).apply()
         }
+        if (p.getBoolean("needsCloudPassword", false)) p.edit().putBoolean("needsCloudPassword", false).apply()
+        if (changedHere) {
+            val removed = store.applyTombstones()
+            if (removed > 0) p.edit().putInt("removedByOthers", p.getInt("removedByOthers", 0) + removed).apply()
+            store.touched() // своя копия должна содержать слитое (если другое устройство пропадёт)
+        }
+
+        // 2. Своя копия: выгрузить, если данные новее выгруженного. Номер поколения запоминается ДО снятия копии:
+        //    правка во время выгрузки поднимет номер, и следующий цикл выгрузит снова — правка не теряется.
+        val mine = folder.children.filter { !it.isFolder && it.name == myName }
+        if (dirty() || mine.isEmpty()) {
+            val tmp = File(Media.tmpDir(ctx), "out-${UUID.randomUUID()}.lcv")
+            try {
+                val gen = store.exclusive {
+                    val g = store.generation()
+                    vault.exportBackupFile(tmp, sec.vaultPw) ?: throw SyncProblem("Не удалось подготовить копию")
+                    g
+                }
+                client.uploadFile(folder, myName, tmp, mine)
+                p.edit().putLong("syncedGen", gen).putLong("vaultBytes", tmp.length()).apply()
+            } finally { Media.wipeFile(tmp) }
+        }
+        // старая общая копия прежней версии больше не нужна, когда своя уже лежит
+        folder.children.filter { it.name == LEGACY_NAME && seen.has(LEGACY_NAME) }.forEach { n -> runCatching { folder.rubbish?.let { client.trash(n.handle, it) } } }
+
+        publishDevice(client, folder)
+        runCatching { client.quota() }.getOrNull()?.let { (u, t) -> p.edit().putLong("used", u).putLong("total", t).apply() }
     }
 
-    private suspend fun publishDevice(client: MegaClient, folder: String, nodes: List<MegaNode>) {
+    /** Записка об устройстве (имя, время, число документов); чужие записки скачиваются, только если изменились. */
+    private suspend fun publishDevice(client: MegaClient, folder: MegaClient.Folder) {
+        val name = "$DEV_PREFIX$deviceId.json"
         val docs = runCatching { store.current().cards.size }.getOrDefault(0)
         val me = JSONObject().put("id", deviceId).put("name", deviceName).put("at", System.currentTimeMillis()).put("docs", docs)
-        runCatching { client.upload(folder, "$DEV_PREFIX$deviceId.json", me.toString().toByteArray()) }
-        val list = nodes.filter { !it.isFolder && it.name.startsWith(DEV_PREFIX) && it.name != "$DEV_PREFIX$deviceId.json" && it.size < 4096 }
-            .mapNotNull { n -> runCatching { JSONObject(String(client.download(n))) }.getOrNull() } + me
-        p.edit().putString("devices", org.json.JSONArray(list).toString()).apply()
+        runCatching { client.upload(folder.handle, name, me.toString().toByteArray(), folder.children.filter { !it.isFolder && it.name == name }) }
+        p.edit().putBoolean("devDirty", false).apply()
+        val cache = runCatching { JSONObject(p.getString("devCache", "{}")!!) }.getOrDefault(JSONObject())
+        val fresh = JSONObject()
+        val list = folder.children.filter { !it.isFolder && it.name.startsWith(DEV_PREFIX) && it.name != name && it.size < 4096 }.mapNotNull { n ->
+            val cached = cache.optJSONObject(n.handle)
+            (cached ?: runCatching { JSONObject(String(client.download(n))) }.getOrNull())?.also { fresh.put(n.handle, it) }
+        } + me
+        p.edit().putString("devCache", fresh.toString()).putString("devices", org.json.JSONArray(list).toString()).apply()
     }
 
     private fun parseDevices(s: String?): List<Device> = runCatching {
@@ -196,32 +301,49 @@ class KeeperSync(
         }.sortedWith(compareBy({ !it.self }, { -it.at }))
     }.getOrDefault(emptyList())
 
-    private fun client(): MegaClient? {
-        val s = open(p.getString("session", null)) ?: return null
-        return MegaClient().apply { resume(MegaSession.fromJson(s)) }
+    private fun client(sec: Secrets?): MegaClient? {
+        sec ?: return null
+        return MegaClient().apply { resume(MegaSession.fromJson(sec.session)) }
     }
 
-    // ------------------------------------------------------------------ секреты синхронизации (ключ Keystore этого телефона)
+    // ------------------------------------------------------------------ секреты синхронизации (ключ хранилища)
 
-    private fun secretKey(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(SECRET_ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
-            init(KeyGenParameterSpec.Builder(SECRET_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
-            generateKey()
-        }
+    private data class Secrets(val session: String, val vaultPw: String)
+
+    private fun secretFile() = File(File(ctx.noBackupFilesDir, "keeper").apply { mkdirs() }, "sync.sec")
+
+    /** Ключ секретов — производный от мастер-ключа хранилища (HMAC), отдельный от ключей базы и файлов. */
+    private fun secretKey(): ByteArray? {
+        val mk = keys.getMasterKeyForSession() ?: return null
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(mk, "HmacSHA256")) }
+        return mac.doFinal("keeper-sync-secrets-v1".toByteArray())
     }
 
-    private fun seal(plain: String): String {
-        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, secretKey()) }
-        val ct = c.doFinal(plain.toByteArray())
-        return Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(ct, Base64.NO_WRAP)
+    private fun saveSecrets(sec: Secrets) {
+        val k = secretKey() ?: throw IllegalStateException("хранилище заблокировано")
+        try {
+            val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+            val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, SecretKeySpec(k, "AES"), GCMParameterSpec(128, iv)) }
+            val plain = JSONObject().put("s", sec.session).put("v", sec.vaultPw).toString().toByteArray()
+            val ct = c.doFinal(plain); plain.fill(0)
+            val f = secretFile(); val tmp = File(f.parentFile, "sync.sec.tmp")
+            java.io.FileOutputStream(tmp).use { it.write(byteArrayOf(1) + iv + ct); it.fd.sync() }
+            tmp.renameTo(f)
+        } finally { k.fill(0) }
     }
 
-    private fun open(sealed: String?): String? = runCatching {
-        val (iv, ct) = sealed!!.split(":").map { Base64.decode(it, Base64.NO_WRAP) }
-        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv)) }
-        String(c.doFinal(ct))
-    }.getOrNull()
+    private fun secrets(): Secrets? {
+        val f = secretFile(); if (!f.exists()) return null
+        val k = secretKey() ?: return null
+        return try {
+            val b = f.readBytes()
+            if (b.size < 1 + 12 + 16 || b[0] != 1.toByte()) return null
+            val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, SecretKeySpec(k, "AES"), GCMParameterSpec(128, b, 1, 12)) }
+            val plain = c.doFinal(b, 13, b.size - 13)
+            val j = JSONObject(String(plain)); plain.fill(0)
+            Secrets(j.getString("s"), j.getString("v"))
+        } catch (e: Exception) { null } finally { k.fill(0) }
+    }
+
+    private fun wipeSecrets() { Media.wipeFile(secretFile()) }
 }

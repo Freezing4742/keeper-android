@@ -17,6 +17,7 @@ class EncryptionManager(context: Context) : KeyManager {
     override fun getMasterKeyForSession(): ByteArray? = inner.getMasterKeyForSession()
     override fun setPassword(password: String): Boolean = inner.setPassword(password)
     override fun verifyPassword(password: String): Boolean = inner.verifyPassword(password)
+    override fun checkPassword(password: String): Boolean = inner.checkPassword(password)
     override fun changePassword(oldPassword: String, newPassword: String): Boolean =
         inner.changePassword(oldPassword, newPassword)
     override fun disablePassword(): Boolean = inner.disablePassword()

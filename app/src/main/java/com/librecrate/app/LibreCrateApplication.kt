@@ -28,7 +28,7 @@ class LibreCrateApplication : Application() {
         com.librecrate.app.keeper.KeeperStore(this, vaultRepository, documentImporter)
     }
     val keeperSync: com.librecrate.app.keeper.KeeperSync by lazy {
-        com.librecrate.app.keeper.KeeperSync(this, vaultRepository, backupManager, keeperStore)
+        com.librecrate.app.keeper.KeeperSync(this, vaultRepository, backupManager, keeperStore, encryptionManager)
     }
 
     // True once the session has been locked (the app left the foreground) until
@@ -51,18 +51,49 @@ class LibreCrateApplication : Application() {
      * password again when the app is brought back to the foreground.
      */
     fun lockSession() {
+        beforeLock.toList().forEach { runCatching { it() } }
         encryptionManager.lock()
         vaultRepository.close()
+        com.librecrate.app.keeper.Thumbs.clear()
         com.librecrate.app.keeper.Media.wipeTemp(this)
         _sessionLocked.value = true
     }
 
-    /** keeper: открыта камера/выбор файла — уход в фон не блокирует хранилище (иначе потеряем снимок). */
+    /** keeper: вызываются перед блокировкой, пока ключ ещё в памяти (черновик редактора шифруется и сохраняется). */
+    val beforeLock = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    /** keeper: открыто окно камеры/выбора файла — блокировка откладывается, но не дольше EXTERNAL_MAX_MS. */
     @Volatile var externalActivityOpen = false
+        set(v) { field = v; if (v) externalSince = android.os.SystemClock.elapsedRealtime() }
+    @Volatile private var externalSince = 0L
+    /** keeper: идёт сохранение — блокировка ждёт его окончания (иначе страницы теряются посреди записи). */
+    private val holds = AtomicInteger(0)
+    fun hold() { holds.incrementAndGet() }
+    fun release() { if (holds.decrementAndGet() <= 0) { holds.set(0); if (lockPending) { lockPending = false; maybeLock() } } }
+    @Volatile private var lockPending = false
     private var backgroundAt = 0L
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** Задачи приложения, переживающие экран (сохранение карточки). */
+    val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
 
     /** Секунды в фоне до блокировки: 0 — сразу. */
     fun lockDelaySec(): Int = getSharedPreferences("keeper", MODE_PRIVATE).getInt("lockDelay", 60)
+
+    private fun isOpen() = vaultRepository.isOpen() || encryptionManager.getMasterKeyForSession() != null
+
+    private fun maybeLock() {
+        if (!isOpen()) return
+        if (holds.get() > 0) { lockPending = true; return }
+        lockSession()
+    }
+
+    private val lockNow = Runnable {
+        if (externalActivityOpen && android.os.SystemClock.elapsedRealtime() - externalSince < EXTERNAL_MAX_MS) {
+            // камера/выбор файла ещё открыты — проверить снова, когда истечёт предел
+            schedule(EXTERNAL_MAX_MS - (android.os.SystemClock.elapsedRealtime() - externalSince))
+        } else maybeLock()
+    }
+    private fun schedule(ms: Long) { mainHandler.removeCallbacks(lockNow); mainHandler.postDelayed(lockNow, ms.coerceAtLeast(0)) }
 
     override fun onCreate() {
         super.onCreate()
@@ -71,20 +102,19 @@ class LibreCrateApplication : Application() {
         vaultRepository = VaultRepository(this)
         registerActivityLifecycleCallbacks(ActivityLifecycleLockCallbacks(this))
         com.librecrate.app.keeper.Media.wipeTemp(this)
+        com.librecrate.app.keeper.Media.wipeStale(this)
         // keeper: настоящая автоблокировка (в исходном LibreCrate lockSession нигде не вызывался)
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
-            private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-            private val lockNow = Runnable { if (!externalActivityOpen && encryptionManager.getMasterKeyForSession() != null) lockSession() }
             override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
                 backgroundAt = android.os.SystemClock.elapsedRealtime()
-                if (externalActivityOpen) return
-                val d = lockDelaySec()
-                if (d <= 0) lockNow.run() else handler.postDelayed(lockNow, d * 1000L)
+                schedule(lockDelaySec() * 1000L)
             }
             override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
-                handler.removeCallbacks(lockNow)
+                mainHandler.removeCallbacks(lockNow)
+                if (backgroundAt == 0L) return
                 val away = android.os.SystemClock.elapsedRealtime() - backgroundAt
-                if (backgroundAt > 0 && !externalActivityOpen && away >= lockDelaySec() * 1000L && encryptionManager.getMasterKeyForSession() != null) lockSession()
+                val external = externalActivityOpen && android.os.SystemClock.elapsedRealtime() - externalSince < EXTERNAL_MAX_MS
+                if (!external && away >= lockDelaySec() * 1000L) maybeLock()
             }
         })
         ErrorLogger.installGlobalHandler(this)
@@ -93,6 +123,8 @@ class LibreCrateApplication : Application() {
         lateinit var instance: LibreCrateApplication
             private set
         private const val TAG = "LibreCrateApp"
+        /** Камера и выбор файла держат хранилище открытым не дольше 5 минут. */
+        private const val EXTERNAL_MAX_MS = 5 * 60_000L
     }
 }
 private class ActivityLifecycleLockCallbacks(

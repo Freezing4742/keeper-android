@@ -67,4 +67,20 @@ class ModelTest {
         assertFalse(card(LocalDate.now().plusDays(200), 90).isExpiringSoon)
         assertFalse("напоминание выключено", card(LocalDate.now().plusDays(5), 0).isExpiringSoon)
     }
+
+    @Test fun fieldStamps() {
+        val old = mapOf("owner" to "Анна", "number" to "111")
+        val t = stampFields(old, mapOf("owner" to "Анна", "number" to "222", "note" to ""), mapOf("owner" to 100L, "number" to 100L), now = 50L)
+        // часы отстают (now=50), но правка всё равно новее прежних отметок
+        assertEquals(101L, t["number"]); assertEquals(100L, t["owner"]); assertNull(t["note"])
+        val cleared = stampFields(old, mapOf("owner" to "", "number" to "111"), emptyMap(), now = 500L)
+        assertEquals(500L, cleared["owner"]); assertNull(cleared["number"])
+    }
+
+    @Test fun passwordStrength() {
+        assertEquals(0, passwordScore("12345"))
+        assertTrue(passwordScore("короткий") <= 1)
+        assertTrue(passwordScore("Длинный-пароль-2026") >= 3)
+        assertTrue(passwordScore("aaaaaaaaaaaaaaaa") < passwordScore("Kx9!mQ2#vL7@pR4z"))
+    }
 }

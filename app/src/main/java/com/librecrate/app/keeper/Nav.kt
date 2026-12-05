@@ -50,17 +50,16 @@ fun KeeperRoot() {
     val locked by app.sessionLocked.collectAsState()
     LaunchedEffect(locked) { if (locked && nav.top != Route.Lock && nav.top != Route.Setup) nav.reset(Route.Lock) }
 
-    // Синхронизация: после изменений (через 5 с тишины) и по расписанию, пока хранилище открыто.
+    // Синхронизация: после изменений (через 30 с тишины — копия выгружается целиком, не дёргаем на каждую букву),
+    // сразу после разблокировки и по расписанию, пока хранилище открыто. Отметку «есть изменения» ставит само хранилище.
     LaunchedEffect(Unit) {
-        app.keeperStore.changed.collect { app.keeperSync.markDirty() }
-    }
-    LaunchedEffect(Unit) {
-        app.keeperStore.changed.debounce(5_000).collect {
+        app.keeperStore.changed.debounce(30_000).collect {
             if (app.keeperSync.state.value.autoOnChange && app.vaultRepository.isOpen()) app.keeperSync.syncNow()
         }
     }
-    LaunchedEffect(locked) {
-        if (locked) return@LaunchedEffect
+    LaunchedEffect(locked, nav.top == Route.Lock || nav.top == Route.Setup) {
+        if (locked || nav.top == Route.Lock || nav.top == Route.Setup) return@LaunchedEffect
+        app.keeperStore.tidy()
         while (true) {
             if (app.vaultRepository.isOpen() && app.keeperSync.state.value.connected) app.keeperSync.syncNow()
             val m = app.keeperSync.state.value.intervalMin

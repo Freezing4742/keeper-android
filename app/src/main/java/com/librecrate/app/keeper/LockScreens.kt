@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,6 +45,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.fragment.app.FragmentActivity
 import com.librecrate.app.LibreCrateApplication
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +65,8 @@ fun KField(
     label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
     password: Boolean = false, keyboard: KeyboardType = KeyboardType.Text, multiline: Boolean = false,
     placeholder: String = "", imeAction: ImeAction = ImeAction.Next, onDone: () -> Unit = {},
+    /** Номера и коды: клавиатура в режиме без запоминания (как для пароля), текст виден. */
+    secret: Boolean = false,
 ) {
     var show by remember { mutableStateOf(false) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -75,13 +81,14 @@ fun KField(
                 BasicTextField(
                     value, onChange, singleLine = !multiline, textStyle = txt(15, 700),
                     visualTransformation = if (password && !show) PasswordVisualTransformation() else VisualTransformation.None,
-                    keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboard, imeAction = if (multiline) ImeAction.Default else imeAction, autoCorrect = !password && keyboard == KeyboardType.Text),
+                    // без автоисправления: клавиатура не должна учить ФИО и номера документов
+                    keyboardOptions = KeyboardOptions(keyboardType = if (password || secret) KeyboardType.Password else keyboard, imeAction = if (multiline) ImeAction.Default else imeAction, autoCorrect = false),
                     keyboardActions = KeyboardActions(onDone = { onDone() }),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().semantics { if (label.isNotEmpty()) contentDescription = label },
                 )
             }
             if (password) Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Soft).clickable(onClickLabel = if (show) "Скрыть пароль" else "Показать пароль") { show = !show },
+                Modifier.size(48.dp).padding(4.dp).clip(RoundedCornerShape(12.dp)).background(Soft).clickable(onClickLabel = if (show) "Скрыть пароль" else "Показать пароль", role = androidx.compose.ui.semantics.Role.Button) { show = !show },
                 contentAlignment = Alignment.Center,
             ) { Icon(Ic.eye, if (show) "Скрыть пароль" else "Показать пароль", tint = if (show) Blue else Blue2, modifier = Modifier.size(20.dp)) }
         }
@@ -151,7 +158,7 @@ fun LockScreen(onOpen: () -> Unit) {
             ErrorText(err)
             if (busy) CircularProgressIndicator(color = Blue)
             else BigButton("Открыть", ::byPassword, Modifier.fillMaxWidth(), enabled = pw.isNotEmpty())
-            Text("AES-256 · ключ из пароля (Argon2id) · без пароля не прочитать даже с разблокированного телефона",
+            Text("AES-256 · ключ из пароля (Argon2id) · без пароля или отпечатка не прочитать даже с разблокированного телефона",
                 style = txt(12, 600, Ink2), textAlign = TextAlign.Center)
         }
     }
@@ -189,10 +196,10 @@ fun SetupScreen(onDone: () -> Unit) {
         busy = true
         scope.launch {
             if (restore) {
-                val e = app.keeperSync.restoreFromCloud(email, megaPw, code, pw)
+                val e = app.keeperSync.restoreFromCloud(email, megaPw, code, pw) {
+                    withContext(Dispatchers.Default) { app.encryptionManager.verifyPassword(pw) } && app.openVault()
+                }
                 if (e != null) { err = e; busy = false; return@launch }
-                val ok = withContext(Dispatchers.Default) { app.encryptionManager.verifyPassword(pw) }
-                if (!ok || !app.openVault()) { err = "Копия восстановлена, но пароль не подошёл"; busy = false; return@launch }
             } else {
                 val ok = withContext(Dispatchers.Default) { app.encryptionManager.initializeWithPassword(pw) }
                 if (!ok || !app.openVault()) { err = "Не удалось создать хранилище"; busy = false; return@launch }
@@ -232,10 +239,11 @@ fun SetupScreen(onDone: () -> Unit) {
                     } else {
                         Text("Пароль шифрует все документы. Восстановить его нельзя — запишите в надёжном месте.", style = txt(13, 700, Ink2))
                         KField("Пароль хранителя", pw, { pw = it }, Modifier.fillMaxWidth(), password = true)
+                        PasswordStrength(pw)
                         KField("Повторите пароль", pw2, { pw2 = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::create)
                     }
                     if (Bio.available(ctx)) Row(
-                        Modifier.fillMaxWidth().clickable { useBio = !useBio }.padding(vertical = 4.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = useBio, role = androidx.compose.ui.semantics.Role.Checkbox) { useBio = it }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text("Входить по отпечатку", style = txt(14, 700))
@@ -255,3 +263,30 @@ fun Check(on: Boolean) = Box(
     Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).then(if (on) Modifier.background(Blue) else Modifier.border(2.dp, Line2, RoundedCornerShape(7.dp))),
     contentAlignment = Alignment.Center,
 ) { if (on) Icon(Ic.check, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
+
+/** Надёжность пароля: копия хранилища лежит в облаке, её можно перебирать офлайн — пароль должен быть длинным. */
+fun passwordScore(p: String): Int {
+    if (p.isEmpty()) return 0
+    val kinds = listOf(p.any { it.isLowerCase() }, p.any { it.isUpperCase() }, p.any { it.isDigit() }, p.any { !it.isLetterOrDigit() }).count { it }
+    val lenScore = when { p.length >= 16 -> 3; p.length >= 12 -> 2; p.length >= 8 -> 1; else -> 0 }
+    val repeats = p.toSet().size <= p.length / 3
+    return (lenScore + (if (kinds >= 3) 1 else 0) - (if (repeats) 1 else 0)).coerceIn(0, 4)
+}
+
+@Composable
+fun PasswordStrength(p: String) {
+    if (p.isEmpty()) return
+    val sc = passwordScore(p)
+    val (text, color) = when (sc) {
+        0, 1 -> "слабый — лучше от 12 символов" to Red
+        2 -> "средний" to Color(0xFFC45A00)
+        3 -> "хороший" to Green
+        else -> "надёжный" to Green
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            repeat(4) { i -> Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(99.dp)).background(if (i < sc.coerceAtLeast(1)) color else Line)) }
+        }
+        Text("Пароль: $text", style = txt(12, 700, color))
+    }
+}

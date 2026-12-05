@@ -10,7 +10,10 @@ class FileKeyStore(private val dir: File) : KeyStore {
 
     override fun write(name: String, data: ByteArray) {
         dir.mkdirs()
-        File(dir, name).writeBytes(data)
+        // атомарно: обрыв записи не оставит обрезанный ключ (иначе хранилище не открыть)
+        val tmp = File(dir, "$name.tmp")
+        java.io.FileOutputStream(tmp).use { it.write(data); it.fd.sync() }
+        if (!tmp.renameTo(File(dir, name))) { tmp.delete(); throw java.io.IOException("не удалось записать $name") }
     }
 
     override fun delete(name: String) {

@@ -118,6 +118,11 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.fragment:fragment-ktx:1.6.2")
+    // keeper: съёмка документа внутри приложения — снимок сразу в память, не через чужую камеру
+    implementation("androidx.camera:camera-core:1.3.4")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.camera:camera-view:1.3.4")
     implementation(project(":vault-native-android"))
     implementation(project(":vault-reader"))
     implementation(project(":reader-epub"))

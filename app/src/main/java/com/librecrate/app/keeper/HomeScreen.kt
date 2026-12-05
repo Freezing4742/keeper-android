@@ -38,6 +38,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import com.librecrate.app.LibreCrateApplication
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -46,8 +48,10 @@ import java.util.Locale
 
 @Composable
 fun HomeScreen(nav: Navigator) {
-    val app = LocalContext.current.applicationContext as LibreCrateApplication
+    val ctx = LocalContext.current
+    val app = ctx.applicationContext as LibreCrateApplication
     val scope = rememberCoroutineScope()
+    var hasDraft by remember { mutableStateOf(Draft.exists(ctx)) }
     val snap by app.keeperStore.snapshot.collectAsState(initial = KeeperStore.Snapshot(emptyList(), emptyList()))
     val sync by app.keeperSync.state.collectAsState()
     var q by remember { mutableStateOf("") }
@@ -69,8 +73,10 @@ fun HomeScreen(nav: Navigator) {
                     val chip = when {
                         !sync.connected -> "MEGA выкл."
                         sync.busy -> "MEGA · …"
+                        sync.needsCloudPassword -> "MEGA · пароль"
                         sync.lastError != null -> "MEGA · ошибка"
-                        sync.lastAt > 0 -> "MEGA · " + SimpleDateFormat("HH:mm", Locale("ru")).format(Date(sync.lastAt))
+                        sync.lastAt > 0 -> "MEGA · " + SimpleDateFormat(
+                            if (System.currentTimeMillis() - sync.lastAt < 20 * 3600_000L) "HH:mm" else "d MMM", Locale("ru")).format(Date(sync.lastAt))
                         else -> "MEGA"
                     }
                     Row(
@@ -81,7 +87,7 @@ fun HomeScreen(nav: Navigator) {
                         Icon(Ic.sync, null, tint = if (sync.lastError != null) Red else Blue, modifier = Modifier.size(14.dp))
                         Text(chip, style = txt(12, 800, if (sync.lastError != null) Red else Blue2))
                     }
-                    SquareButton(Ic.settings, "Настройки", { nav.go(Route.Settings) }, size = 38.dp)
+                    SquareButton(Ic.settings, "Настройки", { nav.go(Route.Settings) }, size = 48.dp)
                 }
                 Row(
                     Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).border(1.dp, Line, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp),
@@ -90,9 +96,13 @@ fun HomeScreen(nav: Navigator) {
                     Icon(Ic.search, null, tint = Ink2, modifier = Modifier.size(18.dp))
                     Box(Modifier.weight(1f)) {
                         if (q.isEmpty()) Text("Поиск: имя, номер, заметка", style = txt(14, 600, Ink2.copy(alpha = .7f)))
-                        BasicTextField(q, { q = it }, singleLine = true, textStyle = txt(14, 700), modifier = Modifier.fillMaxWidth())
+                        BasicTextField(q, { q = it }, singleLine = true, textStyle = txt(14, 700),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrect = false),
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Поиск" })
                     }
-                    if (q.isNotEmpty()) Icon(Ic.close, "Очистить", tint = Ink2, modifier = Modifier.size(18.dp).clickable { q = "" })
+                    if (q.isNotEmpty()) Box(Modifier.size(48.dp).clickable(onClickLabel = "Очистить поиск", role = androidx.compose.ui.semantics.Role.Button) { q = "" }, contentAlignment = Alignment.Center) {
+                        Icon(Ic.close, "Очистить поиск", tint = Ink2, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
             if (q.isNotBlank()) {
@@ -108,6 +118,16 @@ fun HomeScreen(nav: Navigator) {
                 contentPadding = PaddingValues(20.dp, 14.dp, 20.dp, 110.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (hasDraft) item(span = { GridItemSpan(2) }) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Tint).border(1.dp, Line2, RoundedCornerShape(18.dp)).padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Есть несохранённый документ (форма была открыта при блокировке)", style = txt(13, 800, Navy), modifier = Modifier.weight(1f))
+                        GhostButton("Удалить", { Draft.discard(ctx); hasDraft = false }, height = 44.dp, color = Red)
+                        GhostButton("Открыть", { hasDraft = false; nav.go(Route.Edit(null, null, "draft")) }, height = 44.dp)
+                    }
+                }
                 if (expiring.isNotEmpty()) item(span = { GridItemSpan(2) }) {
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFFFFF4E8)).border(1.dp, Color(0xFFF2C38B), RoundedCornerShape(18.dp))
@@ -157,7 +177,7 @@ fun HomeScreen(nav: Navigator) {
         }
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             BigButton("Добавить документ", { nav.go(Route.Edit(null, null)) }, Modifier.weight(1f).height(60.dp), icon = Ic.camera, height = 60.dp)
-            SquareButton(Ic.lock, "Заблокировать", { Thumbs.clear(); app.lockSession() }, size = 60.dp)
+            SquareButton(Ic.lock, "Заблокировать", { app.lockSession() }, size = 60.dp)
         }
     }
     if (addCat) NameDialog("Новая категория", "", "Создать", { addCat = false }) { name ->

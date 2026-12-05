@@ -27,11 +27,22 @@ class KeeperStore(
     /** Срабатывает после каждого локального изменения — по нему запускается синхронизация. */
     val changed: SharedFlow<Unit> = _changed.asSharedFlow()
 
+    /** Номер поколения данных: растёт при каждом изменении. Синхронизация выгружает копию, пока её номер отстаёт. */
+    fun generation(): Long = prefs().getLong("gen", 1)
+    /** Отметить изменение (и для синхронизации, и для подписчиков) — без зависимости от экрана. */
+    fun touched() { prefs().edit().putLong("gen", generation() + 1).commit(); _changed.tryEmit(Unit) }
+
+    /** Выполнить блок, пока никакая операция «Хранителя» не идёт (снятие копии, слияние). */
+    suspend fun <T> exclusive(block: suspend () -> T): T = lock.withLock { block() }
+
     data class Snapshot(val categories: List<Pair<CategoryDef, Collection>>, val cards: List<Card>)
 
     val snapshot: Flow<Snapshot> = combine(vault.collections, vault.documents) { cols, docs ->
         val tombs = docs.filter { it.mimeType == MIME_TOMB }.map { it.title }.toSet()
-        val cats = cols.filter { "col:${it.id}" !in tombs }.sortedWith(compareBy({ it.sortOrder }, { it.name })).map { categoryDef(it) to it }
+        // имя категории — из служебного документа (сливается «последняя правка побеждает»), иначе из самой категории
+        val names = docs.filter { it.mimeType == MIME_CATNAME }.associate { it.id.removePrefix(CATNAME_PREFIX) to it.title }
+        val cats = cols.filter { "col:${it.id}" !in tombs }.map { c -> names[c.id]?.takeIf { it.isNotBlank() }?.let { c.copy(name = it) } ?: c }
+            .sortedWith(compareBy({ it.sortOrder }, { it.name })).map { categoryDef(it) to it }
         Snapshot(cats, buildCards(docs.filter { it.id !in tombs }))
     }
 
@@ -51,42 +62,59 @@ class KeeperStore(
         val id = "c-" + UUID.randomUUID()
         val order = (vault.listCollections().maxOfOrNull { it.sortOrder } ?: 0) + 1
         vault.addCollection(Collection(id = id, name = name.trim(), icon = "folder", sortOrder = order))
-        _changed.tryEmit(Unit); id
+        touched(); id
     }
 
     suspend fun renameCategory(c: Collection, name: String) = lock.withLock {
-        vault.updateCollection(c.id, name.trim(), c.icon, c.sortOrder, c.parentId); vault.refresh(); _changed.tryEmit(Unit)
+        val n = name.trim()
+        vault.updateCollection(c.id, n, c.icon, c.sortOrder, c.parentId)
+        // переименование — служебным документом с постоянным id: при слиянии побеждает более поздняя правка
+        val id = CATNAME_PREFIX + c.id
+        val doc = vault.getDocument(id) ?: vault.importDocument(id, n, "keeper-catname:${c.id}".toByteArray(), MIME_CATNAME, "", "", null)?.let { vault.getDocument(it) }
+        doc?.let { save(it, n, "", null) }
+        vault.refresh(); touched()
     }
 
     /** Удалить можно только пустую категорию. */
     suspend fun deleteCategory(c: Collection, cards: List<Card>): Boolean = lock.withLock {
         if (cards.any { it.categoryId == c.id }) return@withLock false
         tombLocked("col:${c.id}")
-        vault.deleteCollection(c.id).also { _changed.tryEmit(Unit) }
+        vault.deleteCollection(c.id).also { touched() }
     }
 
     suspend fun createCard(categoryId: String, fields: Map<String, String>, remindDays: Int): String? = lock.withLock {
         val id = UUID.randomUUID().toString()
         val title = titleOf(fields)
+        val times = stampFields(emptyMap(), fields, emptyMap())
+        val json = cardJson(fields, remindDays, emptyList(), emptyMap(), times)
         val got = vault.importDocument(
             id = id, title = title, fileData = "keeper-card:$id".toByteArray(), mimeType = MIME_CARD,
-            author = "", description = cardJson(fields, remindDays, emptyList(), emptyMap()), textContent = searchText(fields),
+            author = "", description = json, textContent = searchText(fields),
         ) ?: return@withLock null
         val doc = vault.getDocument(got) ?: return@withLock null
-        save(doc, title, cardJson(fields, remindDays, emptyList(), emptyMap()), categoryId)
-        _changed.tryEmit(Unit); got
+        save(doc, title, json, categoryId)
+        touched(); got
     }
 
-    suspend fun updateCard(card: Card, categoryId: String?, fields: Map<String, String>, remindDays: Int,
-                           order: List<String> = card.pages.map { it.doc.id },
-                           labels: Map<String, String> = card.pages.associate { it.doc.id to it.label }) = lock.withLock {
+    /**
+     * Сохранить правку карточки. [changed] — только поля, которые человек изменил в форме: они накладываются на
+     * текущие поля карточки (форма, открытая до синхронизации, не затирает пришедшие с другого устройства правки).
+     */
+    suspend fun updateCard(card: Card, categoryId: String?, changed: Map<String, String>, remindDays: Int,
+                           order: List<String>? = null,
+                           labels: Map<String, String>? = null) = lock.withLock {
         val fresh = vault.getDocument(card.id) ?: return@withLock false
-        val ok = save(fresh, titleOf(fields), cardJson(fields, remindDays, order, labels), categoryId ?: fresh.collectionId)
+        val cur = buildCards(listOf(fresh)).firstOrNull() ?: card
+        val fields = cur.fields + changed
+        val times = stampFields(cur.fields, fields, cur.fieldTimes)
+        val ord = order ?: card.pages.map { it.doc.id }
+        val lab = labels ?: card.pages.associate { it.doc.id to it.label }
+        val ok = save(fresh, titleOf(fields), cardJson(fields, remindDays, ord, lab, times), categoryId ?: fresh.collectionId)
         // страницы переезжают вместе с карточкой в другую категорию
         if (categoryId != null && categoryId != fresh.collectionId) card.pages.forEach { p ->
             vault.getDocument(p.doc.id)?.let { save(it, it.title, it.description, categoryId, it.author) }
         }
-        _changed.tryEmit(Unit); ok
+        touched(); ok
     }
 
     sealed class AddResult { data class Ok(val pageId: String) : AddResult(); object Failed : AddResult(); object ElsewhereDuplicate : AddResult() }
@@ -106,8 +134,9 @@ class KeeperStore(
         val fresh = vault.getDocument(card.id) ?: return@withLock AddResult.Failed
         val order = card.pages.map { it.doc.id }.filter { it != doc.id } + doc.id
         val labels = card.pages.associate { it.doc.id to it.label } + (doc.id to label)
-        save(fresh, fresh.title, cardJson(card.fields, card.remindDays, order, labels), fresh.collectionId)
-        _changed.tryEmit(Unit); AddResult.Ok(doc.id)
+        val cur = buildCards(listOf(fresh)).firstOrNull() ?: card
+        save(fresh, fresh.title, cardJson(cur.fields, cur.remindDays, order, labels, cur.fieldTimes), fresh.collectionId)
+        touched(); AddResult.Ok(doc.id)
     }
 
     suspend fun deletePage(card: Card, page: Page) = lock.withLock {
@@ -115,29 +144,57 @@ class KeeperStore(
         vault.deleteDocumentFull(page.doc.id)
         vault.getDocument(card.id)?.let { fresh ->
             val rest = card.pages.filter { it.doc.id != page.doc.id }
-            save(fresh, fresh.title, cardJson(card.fields, card.remindDays, rest.map { it.doc.id }, rest.associate { it.doc.id to it.label }), fresh.collectionId)
+            val cur = buildCards(listOf(fresh)).firstOrNull() ?: card
+            save(fresh, fresh.title, cardJson(cur.fields, cur.remindDays, rest.map { it.doc.id }, rest.associate { it.doc.id to it.label }, cur.fieldTimes), fresh.collectionId)
         }
-        _changed.tryEmit(Unit)
+        touched()
     }
 
     suspend fun deleteCard(card: Card) = lock.withLock {
         card.pages.forEach { tombLocked(it.doc.id); vault.deleteDocumentFull(it.doc.id) }
         tombLocked(card.id)
         vault.deleteDocumentFull(card.id)
-        _changed.tryEmit(Unit)
+        touched()
     }
 
-    /** После слияния с копией из облака: применить удаления, сделанные на других устройствах. */
-    suspend fun applyTombstones() = lock.withLock {
+    /**
+     * После слияния с копией из облака: применить удаления, сделанные на других устройствах, и навести порядок.
+     * Возвращает число карточек, удалённых здесь по чужому удалению (показываем человеку).
+     */
+    suspend fun applyTombstones(): Int = lock.withLock { applyTombstonesLocked() }
+
+    private suspend fun applyTombstonesLocked(): Int {
+        var removedCards = 0
         val docs = vault.listDocuments()
         val ids = docs.associateBy { it.id }
-        val tombs = docs.filter { it.mimeType == MIME_TOMB }.map { it.title }
+        val tombs = docs.filter { it.mimeType == MIME_TOMB }.map { it.title }.toSet()
         val cols = vault.listCollections().map { it.id }.toSet()
         tombs.forEach { t ->
             if (t.startsWith("col:")) { val c = t.removePrefix("col:"); if (c in cols) vault.deleteCollection(c) }
-            else if (ids.containsKey(t)) vault.deleteDocumentFull(t)
+            else ids[t]?.let { d -> if (d.mimeType == MIME_CARD) removedCards++; vault.deleteDocumentFull(t) }
         }
+        // порядок после слияния: страницы удалённых карточек — удалить; карточки без существующей категории
+        // (категорию удалили на другом устройстве, пока сюда добавляли документ) — в «Восстановленные», а не в никуда
+        val left = vault.listDocuments()
+        val liveCols = vault.listCollections().map { it.id }.toSet() - tombs.filter { it.startsWith("col:") }.map { it.removePrefix("col:") }.toSet()
+        val cardIds = left.filter { it.mimeType == MIME_CARD }.map { it.id }.toSet()
+        left.filter { it.author.startsWith(PAGE_PREFIX) && it.author.removePrefix(PAGE_PREFIX) !in cardIds }.forEach { p ->
+            tombLocked(p.id); vault.deleteDocumentFull(p.id)
+        }
+        val homeless = left.filter { it.mimeType == MIME_CARD && (it.collectionId == null || it.collectionId !in liveCols) }
+        if (homeless.isNotEmpty()) {
+            if (RESTORED_ID !in liveCols) vault.addCollection(Collection(id = RESTORED_ID, name = "Восстановленные", icon = "folder", sortOrder = 999))
+            homeless.forEach { c ->
+                save(c, c.title, c.description, RESTORED_ID)
+                left.filter { it.author == PAGE_PREFIX + c.id }.forEach { p -> save(p, p.title, p.description, RESTORED_ID, p.author) }
+            }
+        }
+        vault.refresh()
+        return removedCards
     }
+
+    /** При запуске: подобрать остатки операций, прерванных падением (страницы без карточки, карточка без категории). */
+    suspend fun tidy() = lock.withLock { if (vault.isOpen()) applyTombstonesLocked() }
 
     suspend fun pageBytes(page: Page): ByteArray? = vault.exportDocumentFile(page.doc.id)
     suspend fun thumbnail(docId: String): ByteArray? = vault.loadThumbnail(docId)

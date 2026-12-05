@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -84,14 +86,14 @@ fun SyncScreen(nav: Navigator) {
                     if (email.isBlank() || pw.isEmpty() || vpw.isEmpty()) { err = "Заполните почту, пароль MEGA и пароль хранителя"; return }
                     busy = true; err = null
                     scope.launch {
-                        val ok = withContext(Dispatchers.Default) { app.encryptionManager.verifyPassword(vpw) }
+                        val ok = withContext(Dispatchers.Default) { app.encryptionManager.checkPassword(vpw) }
                         if (!ok) { err = "Неверный пароль хранителя"; busy = false; return@launch }
                         err = try { app.keeperSync.connect(email, pw, code, vpw); app.keeperSync.syncNow(manual = true) }
-                        catch (e: MegaException) { e.message ?: "Ошибка MEGA" } catch (e: Exception) { "Ошибка: ${e.message}" }
+                        catch (e: MegaException) { e.message ?: "Ошибка MEGA" } catch (e: Exception) { "Ошибка: ${e.javaClass.simpleName}" }
                         pw = ""; vpw = ""; busy = false
                     }
                 }
-                Banner("Документы уходят в MEGA одним зашифрованным файлом. Без пароля хранителя его не открыть — ни MEGA, ни кому-либо ещё.")
+                Banner("Документы уходят в MEGA зашифрованным файлом (у каждого устройства свой). Без пароля хранителя его не открыть — ни MEGA, ни кому-либо ещё.")
                 WhiteCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Аккаунт MEGA", style = head(16))
@@ -130,6 +132,35 @@ fun SyncScreen(nav: Navigator) {
                 }
             }
             ErrorText(st.lastError ?: err)
+            if (st.removedByOthers > 0) Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFFFF3D6)).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("На другом устройстве удалено документов: ${st.removedByOthers}. Здесь они тоже удалены.", style = txt(13, 700, Navy), modifier = Modifier.weight(1f))
+                GhostButton("Понятно", { app.keeperSync.clearRemovedNotice() })
+            }
+            if (st.needsCloudPassword) {
+                var oldPw by remember { mutableStateOf("") }
+                var newPw by remember { mutableStateOf("") }
+                fun adopt() {
+                    if (oldPw.isEmpty() || newPw.length < 8) { err = "Введите текущий пароль этого телефона и новый пароль (не короче 8 символов)"; return }
+                    busy = true; err = null
+                    scope.launch {
+                        err = app.keeperSync.adoptCloudPassword(oldPw, newPw) ?: app.keeperSync.syncNow(manual = true)
+                        if (err == null) { oldPw = ""; newPw = "" }
+                        busy = false
+                    }
+                }
+                WhiteCard {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Пароль сменили на другом устройстве", style = head(16))
+                        Text("Введите новый пароль хранителя — здесь он заменит старый.", style = txt(13, 700, Ink2))
+                        KField("Текущий пароль этого телефона", oldPw, { oldPw = it }, Modifier.fillMaxWidth(), password = true)
+                        KField("Новый пароль (как на другом устройстве)", newPw, { newPw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::adopt)
+                        BigButton("Применить", ::adopt, Modifier.fillMaxWidth(), enabled = !busy)
+                    }
+                }
+            }
             Banner("В облаке лежит только зашифрованная копия. Ключ — ваш пароль хранителя, он не покидает телефон.")
 
             WhiteCard {
@@ -182,7 +213,7 @@ fun SyncScreen(nav: Navigator) {
         logout = false; scope.launch { app.keeperSync.disconnect() }
     }
     if (rename) NameDialog("Имя устройства", app.keeperSync.deviceName, "Сохранить", { rename = false }) { n ->
-        rename = false; app.keeperSync.deviceName = n; app.keeperSync.markDirty(); scope.launch { app.keeperSync.syncNow(manual = true) }
+        rename = false; app.keeperSync.deviceName = n; scope.launch { app.keeperSync.syncNow(manual = true) }
     }
 }
 
@@ -200,7 +231,8 @@ fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Line.copy(al
 
 @Composable
 fun ToggleRow(text: String, on: Boolean, sub: String? = null, onChange: (Boolean) -> Unit) = Row(
-    Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(vertical = 12.dp),
+    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(value = on, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange).padding(vertical = 12.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
 ) {
     Column(Modifier.weight(1f)) {

@@ -60,6 +60,9 @@ import com.librecrate.app.LibreCrateApplication
 import kotlinx.coroutines.launch
 import java.io.File
 
+/** Поля с номерами и кодами: клавиатура без запоминания. */
+private val SECRET_FIELDS = setOf("number", "vin", "plate", "owner_lat")
+
 /** Страница, ещё не сохранённая в хранилище: зашифруется при «Сохранить». */
 private class Pending(val file: File, val mime: String, var label: String, val preview: Bitmap?)
 
@@ -72,32 +75,58 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     val snap by app.keeperStore.snapshot.collectAsState(initial = null)
     val s = snap ?: run { Screen {}; return }
     val card = cardId?.let { id -> s.cards.firstOrNull { it.id == id } }
-    if (cardId != null && card == null) { Screen {}; return }
+    // карточку удалили (например, на другом устройстве) — уходим, а не показываем пустой экран
+    if (cardId != null && card == null) { LaunchedEffect(Unit) { if (nav.top is Route.Edit) { Toast.makeText(ctx, "Документ удалён", Toast.LENGTH_SHORT).show(); nav.back() } }; Screen {}; return }
 
-    var catId by remember { mutableStateOf(card?.categoryId ?: catIdArg ?: s.categories.firstOrNull()?.second?.id) }
+    // черновик, сохранённый при автоблокировке (поля и новые страницы были зашифрованы ключом хранилища)
+    val draft = remember { if (startWith == "draft") Draft.take(app) else null }
+
+    var catId by remember { mutableStateOf(draft?.catId ?: card?.categoryId ?: catIdArg ?: s.categories.firstOrNull()?.second?.id) }
     val def = s.categories.firstOrNull { it.second.id == catId }?.first ?: BASE_CATEGORIES.last()
     val initialFields = remember { (card?.fields ?: emptyMap()).mapValues { (_, v) -> if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(v.trim())) showDate(v) else v } }
-    val fields = remember { mutableStateOf(initialFields) }
-    var remind by remember { mutableStateOf(card?.remindDays ?: -1) }
+    val fields = remember { mutableStateOf(draft?.fields ?: initialFields) }
+    var remind by remember { mutableStateOf(draft?.remind ?: card?.remindDays ?: -1) }
     val effRemind = if (remind < 0) def.defaultRemindDays else remind
     val pending = remember { mutableStateListOf<Pending>() }
-    val removed = remember { mutableStateListOf<String>() }
-    val labels = remember { mutableStateOf(card?.pages?.associate { it.doc.id to it.label } ?: emptyMap()) }
+    val removed = remember { mutableStateListOf<String>().apply { draft?.removed?.let { addAll(it) } } }
+    val initialLabels = remember { card?.pages?.associate { it.doc.id to it.label } ?: emptyMap() }
+    val labels = remember { mutableStateOf(draft?.labels ?: initialLabels) }
     var cropping by remember { mutableStateOf<Bitmap?>(null) }
+    var camera by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf<Any?>(null) }
     var confirmLeave by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) { onDispose { pending.forEach { Media.wipeFile(it.file) }; app.externalActivityOpen = false } }
+    LaunchedEffect(draft) {
+        draft?.pages?.forEach { pd ->
+            val f = File(Media.tmpDir(ctx), "draft-${java.util.UUID.randomUUID()}" + if (pd.mime == "application/pdf") ".pdf" else ".jpg")
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { f.writeBytes(pd.bytes) }
+            val prev = if (pd.mime == "application/pdf") Media.renderPdf(ctx, pd.bytes, 400, 1).firstOrNull() else Media.decode(pd.bytes, 480)
+            pd.bytes.fill(0)
+            pending.add(Pending(f, pd.mime, pd.label, prev))
+        }
+    }
 
     val pageNo = { (card?.pages?.count { it.doc.id !in removed } ?: 0) + pending.size + 1 }
     fun defaultLabel() = if (def.id == "k-pass" || def.id == "k-id") (if (pageNo() == 1) "Разворот" else "Стр. ${pageNo()}") else "Стр. ${pageNo()}"
 
-    var captureFile by remember { mutableStateOf<File?>(null) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        app.externalActivityOpen = false
-        val f = captureFile
-        if (ok && f != null) scope.launch { cropping = Media.loadOriented(ctx, Uri.fromFile(f)); Media.wipeFile(f) } else f?.let { Media.wipeFile(it) }
+    val dirty = pending.isNotEmpty() || removed.isNotEmpty() || fields.value != initialFields || labels.value != initialLabels ||
+        catId != (card?.categoryId ?: catIdArg ?: catId) || remind >= 0 || draft != null
+
+    // при блокировке с несохранёнными изменениями — зашифрованный черновик (пока ключ ещё в памяти)
+    val saveDraft = remember { mutableStateOf<() -> Unit>({}) }
+    saveDraft.value = {
+        if (dirty && !busy) Draft.save(app, Draft.Data(card?.id, catId, fields.value, remind, labels.value, removed.toList(),
+            pending.mapNotNull { p -> runCatching { Draft.PageData(p.mime, p.label, p.file.readBytes()) }.getOrNull() }))
+    }
+    DisposableEffect(Unit) {
+        val hook: () -> Unit = { saveDraft.value() }
+        app.beforeLock.add(hook)
+        onDispose { app.beforeLock.remove(hook); pending.forEach { Media.wipeFile(it.file) }; app.externalActivityOpen = false }
+    }
+
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) camera = true else Toast.makeText(ctx, "Без доступа к камере можно добавить фото или PDF из файлов", Toast.LENGTH_LONG).show()
     }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         app.externalActivityOpen = false
@@ -107,18 +136,19 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
         app.externalActivityOpen = false
         if (uri != null) scope.launch {
             val f = Media.copyToTemp(ctx, uri, ".pdf")
-            if (f == null) Toast.makeText(ctx, "Не удалось прочитать PDF", Toast.LENGTH_SHORT).show()
-            else pending.add(Pending(f, "application/pdf", "PDF", Media.renderPdf(ctx, f.readBytes(), 400, 1).firstOrNull()))
+            if (f == null) { Toast.makeText(ctx, "Не удалось прочитать PDF", Toast.LENGTH_SHORT).show(); return@launch }
+            // PDF с паролем или повреждённый: превью не будет, но файл можно сохранить
+            val prev = runCatching { Media.renderPdf(ctx, kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { f.readBytes() }, 400, 1).firstOrNull() }.getOrNull()
+            if (prev == null) Toast.makeText(ctx, "PDF без предпросмотра (защищён паролем или повреждён) — сохранится как есть", Toast.LENGTH_LONG).show()
+            pending.add(Pending(f, "application/pdf", "PDF", prev))
         }
     }
     fun openCamera() {
-        val (f, u) = Media.newCaptureTarget(ctx); captureFile = f
-        app.externalActivityOpen = true
-        runCatching { camera.launch(u) }.onFailure { app.externalActivityOpen = false; Toast.makeText(ctx, "Камера недоступна", Toast.LENGTH_SHORT).show() }
+        if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) camera = true
+        else cameraPermission.launch(android.Manifest.permission.CAMERA)
     }
     LaunchedEffect(Unit) { if (startWith == "camera") openCamera() }
 
-    val dirty = pending.isNotEmpty() || removed.isNotEmpty() || fields.value != initialFields || catId != (card?.categoryId ?: catIdArg ?: catId) || remind >= 0
     fun leave() { if (dirty) confirmLeave = true else nav.back() }
 
     fun save() {
@@ -126,32 +156,46 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
         if (fields.value.values.all { it.isBlank() } && pending.isEmpty() && (card?.pages?.isEmpty() != false)) {
             Toast.makeText(ctx, "Заполните хотя бы одно поле или добавьте страницу", Toast.LENGTH_SHORT).show(); return
         }
+        val bad = def.fields.filter { it.kind == FieldKind.DATE }.firstOrNull { f -> fields.value[f.key]?.trim()?.let { it.isNotEmpty() && parseDate(it) == null } == true }
+        if (bad != null) { Toast.makeText(ctx, "Проверьте дату: «${bad.label}»", Toast.LENGTH_LONG).show(); return }
         busy = true
-        scope.launch {
-            val st = app.keeperStore
-            val id = if (card == null) st.createCard(cid, fields.value, effRemind) else {
-                card.pages.filter { it.doc.id in removed }.forEach { st.deletePage(card, it) }
-                val fresh = st.current().cards.first { it.id == card.id }
-                st.updateCard(fresh, cid, fields.value, effRemind, labels = fresh.pages.associate { it.doc.id to (labels.value[it.doc.id] ?: it.label) })
-                card.id
-            }
-            if (id == null) { busy = false; Toast.makeText(ctx, "Не удалось сохранить", Toast.LENGTH_LONG).show(); return@launch }
-            var dup = 0; var fail = 0
-            for (p in pending.toList()) {
-                val c = st.current().cards.first { it.id == id }
-                when (st.addPage(c, Uri.fromFile(p.file), p.mime, p.label)) {
-                    is KeeperStore.AddResult.Ok -> {}
-                    KeeperStore.AddResult.ElsewhereDuplicate -> dup++
-                    KeeperStore.AddResult.Failed -> fail++
+        val pages = pending.toList()
+        val changed = fields.value.filter { (k, v) -> v.trim() != (initialFields[k] ?: "").trim() } +
+            initialFields.keys.filter { it !in fields.value }.associateWith { "" }
+        val newLabels = labels.value
+        val removedNow = removed.toList()
+        // сохранение — в задаче приложения: уход со экрана или в фон не обрывает его, блокировка ждёт окончания
+        app.hold()
+        app.appScope.launch {
+            try {
+                val st = app.keeperStore
+                val id = if (card == null) st.createCard(cid, fields.value, effRemind) else {
+                    card.pages.filter { it.doc.id in removedNow }.forEach { st.deletePage(card, it) }
+                    val fresh = st.current().cards.firstOrNull { it.id == card.id }
+                    if (fresh == null) null else {
+                        st.updateCard(fresh, cid, changed, effRemind, labels = fresh.pages.associate { it.doc.id to (newLabels[it.doc.id] ?: it.label) })
+                        card.id
+                    }
                 }
-                Media.wipeFile(p.file)
-            }
-            pending.clear()
-            Thumbs.clear()
-            busy = false
-            if (dup > 0) Toast.makeText(ctx, "Такой файл уже есть в другом документе — пропущен", Toast.LENGTH_LONG).show()
-            if (fail > 0) Toast.makeText(ctx, "Не удалось добавить страниц: $fail", Toast.LENGTH_LONG).show()
-            if (card == null) nav.replace(Route.CardView(id)) else nav.back()
+                if (id == null) { busy = false; Toast.makeText(ctx, "Не удалось сохранить", Toast.LENGTH_LONG).show(); return@launch }
+                var dup = 0; var fail = 0
+                for (p in pages) {
+                    val c = st.current().cards.firstOrNull { it.id == id }
+                    val r = if (c == null) KeeperStore.AddResult.Failed else st.addPage(c, Uri.fromFile(p.file), p.mime, p.label)
+                    when (r) {
+                        is KeeperStore.AddResult.Ok -> {}
+                        KeeperStore.AddResult.ElsewhereDuplicate -> dup++
+                        KeeperStore.AddResult.Failed -> fail++
+                    }
+                    Media.wipeFile(p.file)
+                }
+                pending.clear()
+                Thumbs.clear()
+                busy = false
+                if (dup > 0) Toast.makeText(ctx, "Такой файл уже есть в другом документе — пропущен", Toast.LENGTH_LONG).show()
+                if (fail > 0) Toast.makeText(ctx, "Не удалось добавить страниц: $fail", Toast.LENGTH_LONG).show()
+                if (nav.top is Route.Edit) { if (card == null) nav.replace(Route.CardView(id)) else nav.back() }
+            } finally { app.release() }
         }
     }
 
@@ -187,7 +231,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                         pending.forEach { p -> PageTile(p.label, p.preview, null, def, p.mime == "application/pdf") { pageMenu = p } }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AddSource(Ic.camera, "Камера", Modifier.weight(1f), primary = true, onClick = ::openCamera)
+                        AddSource(Ic.camera, "Камера", Modifier.weight(1f), primary = true) { openCamera() }
                         AddSource(Ic.gallery, "Фото", Modifier.weight(1f)) {
                             app.externalActivityOpen = true; gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         }
@@ -207,7 +251,8 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                                         Modifier.weight(1f),
                                         keyboard = when (f.kind) { FieldKind.DATE, FieldKind.NUMBER -> KeyboardType.Number; else -> KeyboardType.Text },
                                         multiline = f.kind == FieldKind.MULTILINE,
-                                        placeholder = if (f.kind == FieldKind.DATE) "дд.мм.гггг" else "")
+                                        placeholder = if (f.kind == FieldKind.DATE) "дд.мм.гггг" else "",
+                                        secret = f.kind == FieldKind.NUMBER || f.key in SECRET_FIELDS)
                                 }
                             }
                         }
@@ -215,7 +260,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                 }
                 if (def.fields.any { it.key == "expires" }) WhiteCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Напомнить до окончания", style = txt(14, 800))
+                        Text("Предупреждать в приложении до окончания", style = txt(14, 800))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(0 to "Нет", 30 to "30 дн.", 90 to "90 дн.", 180 to "180 дн.").forEach { (d, t) ->
                                 val on = effRemind == d
@@ -232,6 +277,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                 else BigButton("Сохранить", ::save, Modifier.weight(2f), icon = Ic.check)
             }
         }
+        if (camera) CameraCapture(onCaptured = { b -> camera = false; cropping = b }, onCancel = { camera = false })
         cropping?.let { b ->
             CropEditor(b, onCancel = { cropping = null }) { result ->
                 cropping = null
@@ -249,7 +295,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
             pending.remove(m); Media.wipeFile(m.file); pageMenu = null
         }
     }
-    if (confirmLeave) ConfirmDialog("Выйти без сохранения?", "Изменения и новые страницы не сохранятся.", "Выйти", { confirmLeave = false }) { confirmLeave = false; nav.back() }
+    if (confirmLeave) ConfirmDialog("Выйти без сохранения?", "Изменения и новые страницы не сохранятся.", "Выйти", { confirmLeave = false }) { confirmLeave = false; Draft.discard(ctx); nav.back() }
 }
 
 @Composable

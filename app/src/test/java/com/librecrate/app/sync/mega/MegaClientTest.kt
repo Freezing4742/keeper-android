@@ -328,6 +328,7 @@ class MegaClientTest {
                 JSONObject().put("f", JSONArray().put(node))
             }
             "d" -> if (nodes.remove(cmd.getString("n")) != null) 0 else -9
+            "m" -> nodes[cmd.getString("n")]?.let { it.put("p", cmd.getString("t")); 0 } ?: -9
             "u" -> {
                 uploadSize = cmd.getLong("s"); uploadParts.clear()
                 JSONObject().put("p", "http://ul.fake/ul${counter}")
@@ -479,6 +480,61 @@ class MegaClientTest {
         c.delete(empty.handle)
         assertNull(c.list(folder).firstOrNull { it.name == "empty" })
         expectMega(-9) { c.delete("nonexist") }
+    }
+
+    @Test fun macStreamAndCtrAtMatchWholeFile() {
+        val key = MegaCrypto.randomBytes(16); val nonce = MegaCrypto.randomBytes(8)
+        for (size in listOf(0, 15, 131_072, 1_179_648 + 33, 3_500_017)) {
+            val data = MegaCrypto.randomBytes(size)
+            val ms = MegaCrypto.MacStream(key, nonce)
+            for ((pos, sz) in MegaCrypto.chunkSizes(size.toLong())) ms.addChunk(data, pos.toInt(), sz)
+            assertArrayEquals("MAC, размер $size", MegaCrypto.fileMac(key, nonce, data), ms.finish())
+        }
+        val data = MegaCrypto.randomBytes(2_000_000)
+        val full = MegaCrypto.ctr(key, nonce, data)
+        val pos = 1_179_648
+        assertArrayEquals(full.copyOfRange(pos, pos + 70_001), MegaCrypto.ctrAt(key, nonce, pos.toLong(), data.copyOfRange(pos, pos + 70_001)))
+    }
+
+    @Test fun streamingUploadDownloadReplace() {
+        val fake = FakeMega(Account("a@b.c", "pw", 2))
+        val c = client(fake)
+        c.login("a@b.c", "pw")
+        val folder = c.openFolder("Хранитель")
+        assertEquals(folder.handle, c.ensureFolder("Хранитель"))
+        val data = MegaCrypto.randomBytes(9_437_201) // больше двух диапазонов скачивания
+        val src = java.io.File.createTempFile("keeper", ".src").apply { writeBytes(data); deleteOnExit() }
+        val node = c.uploadFile(folder, "vault-a.lcv", src, emptyList())
+        assertEquals(data.size.toLong(), node.size)
+        assertArrayEquals(data, c.download(node)) // совместимо с обычным скачиванием
+
+        val out = java.io.File.createTempFile("keeper", ".out").apply { deleteOnExit() }
+        val before = fake.urls.size
+        c.downloadToFile(node, out)
+        assertArrayEquals(data, out.readBytes())
+        // скачивание шло диапазонами не больше RANGE_MAX
+        val ranges = fake.urls.drop(before).filter { it.startsWith("https://dl.fake/") }.map { it.substringAfterLast('/').split('-').map(String::toLong) }
+        assertTrue(ranges.size >= 3)
+        assertTrue(ranges.all { (a, b) -> b - a + 1 <= MegaClient.RANGE_MAX })
+
+        // замена: прежняя версия уходит в корзину MEGA (команда m), в папке остаётся только новая
+        val f2 = c.openFolder("Хранитель")
+        val node2 = c.uploadFile(f2, "vault-a.lcv", src, f2.children.filter { it.name == "vault-a.lcv" })
+        assertTrue(fake.requests.any { it.getString("a") == "m" && it.getString("n") == node.handle && it.getString("t") == "TrshHndl" })
+        val after = c.openFolder("Хранитель")
+        assertEquals(listOf(node2.handle), after.children.filter { it.name == "vault-a.lcv" }.map { it.handle })
+        assertEquals(listOf(node.handle), after.rubbishChildren.filter { it.name == "vault-a.lcv" }.map { it.handle })
+        // в корзине держим не больше двух старых копий: третья замена удаляет самую старую насовсем
+        c.uploadFile(after, "vault-a.lcv", src, after.children.filter { it.name == "vault-a.lcv" })
+        val f3 = c.openFolder("Хранитель")
+        c.uploadFile(f3, "vault-a.lcv", src, f3.children.filter { it.name == "vault-a.lcv" })
+        assertTrue(c.openFolder("Хранитель").rubbishChildren.count { it.name == "vault-a.lcv" } <= 2)
+
+        // порча на сервере: MAC не сходится, частичный файл удалён
+        val last = c.openFolder("Хранитель").children.single { it.name == "vault-a.lcv" }
+        fake.blobs[last.handle]!![5] = (fake.blobs[last.handle]!![5].toInt() xor 1).toByte()
+        expectMega(MegaException.MAC_MISMATCH) { c.downloadToFile(last, out) }
+        assertFalse(out.exists())
     }
 
     @Test fun listSkipsUndecryptableAndForeignNodes() {

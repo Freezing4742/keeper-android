@@ -87,18 +87,31 @@ class BackupManager(
         }
     }
 
+    /** keeper: восстановить хранилище из файла копии (содержимое не проходит через память JVM). */
+    suspend fun restoreBackupFile(source: File, vaultPassword: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            restoreBackupFileToDir(
+                source.absolutePath, vaultPassword,
+                vaultRepository.encryptionDir.absolutePath, vaultRepository.databaseDir.absolutePath, vaultRepository.filesDir.absolutePath,
+            )
+            true
+        } catch (e: kotlin.Exception) { ErrorLogger.logException(context, TAG, "restoreBackupFile failed", e); false }
+    }
+
     suspend fun exportBackupToUri(
         uri: Uri, vaultPassword: String,
         onProgress: (BackupProgress) -> Unit = {},
     ): Boolean = withContext(NonCancellable + Dispatchers.IO) {
         try {
-            val tempFile = File(context.cacheDir, "backup_export_${System.currentTimeMillis()}.vault")
-            if (!exportBackup(tempFile, vaultPassword, onProgress)) return@withContext false
-            onProgress(BackupProgress("Writing to file", 0.80f))
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                tempFile.inputStream().use { `in` -> `in`.copyTo(out) }
-            } ?: return@withContext false
-            tempFile.delete()
+            // keeper: согласованный снимок под замком ядра, временный файл — в keeper-tmp и затирается
+            val tempFile = File(com.librecrate.app.keeper.Media.tmpDir(context), "backup_export_${System.currentTimeMillis()}.vault")
+            try {
+                vaultRepository.exportBackupFile(tempFile, vaultPassword) ?: return@withContext false
+                onProgress(BackupProgress("Writing to file", 0.80f))
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    tempFile.inputStream().use { `in` -> `in`.copyTo(out) }
+                } ?: return@withContext false
+            } finally { com.librecrate.app.keeper.Media.wipeFile(tempFile) }
             onProgress(BackupProgress("Export complete", 1.0f)); true
         } catch (e: Exception) {
             ErrorLogger.logException(context, TAG, "exportBackupToUri failed", e); false

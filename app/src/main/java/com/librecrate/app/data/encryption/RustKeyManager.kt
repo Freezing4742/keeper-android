@@ -59,9 +59,19 @@ class RustKeyManager(
             ensureParamsToml()
             true
         } catch (e: Exception) {
-            ErrorLogger.logException(null, TAG, "verifyPassword failed", e)
-            sessionMasterKey = null; false
+            // keeper: неверный пароль не трогает открытую сессию (иначе ключ терялся без затирания,
+            // а автоблокировка переставала срабатывать). Пароль в журнал не пишем.
+            false
         }
+    }
+    override fun checkPassword(password: String): Boolean {
+        return try {
+            val salt = keyStore.read(SALT_FILE) ?: return false
+            val wrappedKey = keyStore.read(WRAPPED_KEY_FILE) ?: return false
+            val (memory, iterations, parallelism) = kdfParams()
+            deriveBackupMasterKey(wrappedKey, password, salt, memory, iterations, parallelism).fill(0)
+            true
+        } catch (e: Exception) { false }
     }
     override fun changePassword(oldPassword: String, newPassword: String): Boolean {
         return try {
@@ -74,6 +84,7 @@ class RustKeyManager(
             } else {
                 generateMasterKey()
             }
+            // меняется один файл (обёрнутый ключ) — сбой посередине не оставит хранилище без входа
             val newDerivedKey = deriveKey(newPassword, salt, memory, iterations, parallelism)
             val newWrappedKey = wrapKey(newDerivedKey, masterKey)
             zeroize(newDerivedKey)
@@ -83,7 +94,7 @@ class RustKeyManager(
             sessionMasterKey = masterKey
             true
         } catch (e: Exception) {
-            ErrorLogger.logException(null, TAG, "changePassword failed", e); false
+            false
         }
     }
     override fun disablePassword(): Boolean {
@@ -128,7 +139,7 @@ class RustKeyManager(
         private const val WRAPPED_KEY_FILE = "wrapped_master_key"
         private const val PARAMS_TOML_FILE = "params.toml"
         private const val DEVICE_WRAPPED_KEY_FILE = "device_wrapped_master_key"
-        private const val MEMORY_COST: UInt = 16_384u
+        private const val MEMORY_COST: UInt = 65_536u // 64 МиБ: копия лежит в облаке, перебор офлайн должен быть дорогим
         private const val ITERATIONS: UInt = 3u
         private const val PARALLELISM: UInt = 2u
 

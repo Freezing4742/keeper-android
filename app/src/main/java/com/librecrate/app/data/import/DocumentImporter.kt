@@ -36,8 +36,11 @@ class DocumentImporter(
         val thumbnailData: ByteArray?,
     )
     suspend fun importDocument(uri: Uri, mimeType: String): ImportResult? = withContext(Dispatchers.IO) {
+        val tmpDir = com.librecrate.app.keeper.Media.tmpDir(context)
+        // keeper: страница уже лежит во временной папке «Хранителя» — не делаем ещё одну открытую копию
+        val own = uri.scheme == "file" && uri.path?.let { File(it).canonicalFile.parentFile == tmpDir.canonicalFile } == true
         val tempFile = try {
-            copyUriToTempFile(uri)
+            if (own) File(uri.path!!) else copyUriToTempFile(uri)
         } catch (e: Exception) {
             ErrorLogger.logException(context, TAG, "Failed to copy temp file", e); return@withContext null
         }
@@ -66,7 +69,7 @@ class DocumentImporter(
             ErrorLogger.logException(context, TAG, "Failed to import document", e); null
 
         } finally {
-            if (tempFile.exists()) tempFile.delete()
+            if (!own) com.librecrate.app.keeper.Media.wipeFile(tempFile) // своё затирает вызывающий
         }
     }
     suspend fun importNote(title: String, content: String): ImportResult? = withContext(Dispatchers.IO) {
@@ -86,7 +89,7 @@ class DocumentImporter(
         if (isDuplicate) ImportResult.Duplicate(doc) else ImportResult.Success(doc)
     }
     private fun copyUriToTempFile(uri: Uri): File {
-        val tempFile = File(context.cacheDir, "import_${UUID.randomUUID()}")
+        val tempFile = File(com.librecrate.app.keeper.Media.tmpDir(context), "import_${UUID.randomUUID()}")
         context.contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(tempFile).use { output -> input.copyTo(output) }
         } ?: throw IOException("Cannot open input stream for $uri")

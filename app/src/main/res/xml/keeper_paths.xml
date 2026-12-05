@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<paths>
-    <!-- только временные снимки камеры; затираются сразу после обработки и при блокировке -->
-    <cache-path name="keeper_tmp" path="keeper-tmp/" />
-</paths>

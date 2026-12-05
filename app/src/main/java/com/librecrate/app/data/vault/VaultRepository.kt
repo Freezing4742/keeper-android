@@ -46,6 +46,8 @@ class VaultRepository(private val context: Context) {
     fun close() {
         handle?.close()
         handle = null
+        // keeper: расшифрованные списки (номера, ФИО в описаниях) не остаются в памяти после блокировки
+        _documents.value = emptyList(); _collections.value = emptyList(); _tags.value = emptyList()
     }
     fun invalidate() {
         version.incrementAndGet()
@@ -324,6 +326,34 @@ class VaultRepository(private val context: Context) {
                 ErrorLogger.logException(context, TAG, "mergeBackup failed", e); null
             }
         }
+    /** keeper: снять согласованную копию прямо в файл (под замком ядра). Возвращает размер или null. */
+    suspend fun exportBackupFile(out: java.io.File, password: String): Long? = withContext(Dispatchers.IO) {
+        val h = handle ?: return@withContext null
+        try {
+            h.exportBackupFile(encryptionDir.absolutePath, databaseDir.absolutePath, filesDir.absolutePath, password, out.absolutePath).toLong()
+        } catch (e: kotlin.Exception) { ErrorLogger.logException(context, TAG, "exportBackupFile failed", e); null }
+    }
+
+    sealed class MergeOutcome {
+        data class Ok(val stats: MergeStats) : MergeOutcome()
+        /** Копию не расшифровать паролем (на другом устройстве сменили пароль). */
+        object WrongPassword : MergeOutcome()
+        data class Failed(val reason: String) : MergeOutcome()
+    }
+
+    /** keeper: слить копию из файла; различает «не тот пароль» и прочие сбои. */
+    suspend fun mergeBackupFile(f: java.io.File, password: String): MergeOutcome = withContext(Dispatchers.IO) {
+        val h = handle ?: return@withContext MergeOutcome.Failed("хранилище заблокировано")
+        try {
+            val st = h.mergeBackupFile(context.filesDir.absolutePath, f.absolutePath, password)
+            refreshAll(); MergeOutcome.Ok(st)
+        } catch (e: uniffi.vault_native.Exception.AuthenticationFailed) {
+            MergeOutcome.WrongPassword
+        } catch (e: kotlin.Exception) {
+            ErrorLogger.logException(context, TAG, "mergeBackupFile failed", e); MergeOutcome.Failed(e.javaClass.simpleName)
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Internal helpers
     // -----------------------------------------------------------------------
