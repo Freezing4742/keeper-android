@@ -1,0 +1,347 @@
+package com.librecrate.app.keeper
+
+import android.graphics.Bitmap
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.librecrate.app.LibreCrateApplication
+import kotlinx.coroutines.launch
+import java.io.File
+
+/** Страница, ещё не сохранённая в хранилище: зашифруется при «Сохранить». */
+private class Pending(val file: File, val mime: String, var label: String, val preview: Bitmap?)
+
+
+@Composable
+fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: String?) {
+    val ctx = LocalContext.current
+    val app = ctx.applicationContext as LibreCrateApplication
+    val scope = rememberCoroutineScope()
+    val snap by app.keeperStore.snapshot.collectAsState(initial = null)
+    val s = snap ?: run { Screen {}; return }
+    val card = cardId?.let { id -> s.cards.firstOrNull { it.id == id } }
+    if (cardId != null && card == null) { Screen {}; return }
+
+    var catId by remember { mutableStateOf(card?.categoryId ?: catIdArg ?: s.categories.firstOrNull()?.second?.id) }
+    val def = s.categories.firstOrNull { it.second.id == catId }?.first ?: BASE_CATEGORIES.last()
+    val initialFields = remember { (card?.fields ?: emptyMap()).mapValues { (_, v) -> if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(v.trim())) showDate(v) else v } }
+    val fields = remember { mutableStateOf(initialFields) }
+    var remind by remember { mutableStateOf(card?.remindDays ?: -1) }
+    val effRemind = if (remind < 0) def.defaultRemindDays else remind
+    val pending = remember { mutableStateListOf<Pending>() }
+    val removed = remember { mutableStateListOf<String>() }
+    val labels = remember { mutableStateOf(card?.pages?.associate { it.doc.id to it.label } ?: emptyMap()) }
+    var cropping by remember { mutableStateOf<Bitmap?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var pageMenu by remember { mutableStateOf<Any?>(null) }
+    var confirmLeave by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) { onDispose { pending.forEach { Media.wipeFile(it.file) }; app.externalActivityOpen = false } }
+
+    val pageNo = { (card?.pages?.count { it.doc.id !in removed } ?: 0) + pending.size + 1 }
+    fun defaultLabel() = if (def.id == "k-pass" || def.id == "k-id") (if (pageNo() == 1) "Разворот" else "Стр. ${pageNo()}") else "Стр. ${pageNo()}"
+
+    var captureFile by remember { mutableStateOf<File?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        app.externalActivityOpen = false
+        val f = captureFile
+        if (ok && f != null) scope.launch { cropping = Media.loadOriented(ctx, Uri.fromFile(f)); Media.wipeFile(f) } else f?.let { Media.wipeFile(it) }
+    }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        app.externalActivityOpen = false
+        if (uri != null) scope.launch { cropping = Media.loadOriented(ctx, uri) ?: run { Toast.makeText(ctx, "Не удалось открыть фото", Toast.LENGTH_SHORT).show(); null } }
+    }
+    val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        app.externalActivityOpen = false
+        if (uri != null) scope.launch {
+            val f = Media.copyToTemp(ctx, uri, ".pdf")
+            if (f == null) Toast.makeText(ctx, "Не удалось прочитать PDF", Toast.LENGTH_SHORT).show()
+            else pending.add(Pending(f, "application/pdf", "PDF", Media.renderPdf(ctx, f.readBytes(), 400, 1).firstOrNull()))
+        }
+    }
+    fun openCamera() {
+        val (f, u) = Media.newCaptureTarget(ctx); captureFile = f
+        app.externalActivityOpen = true
+        runCatching { camera.launch(u) }.onFailure { app.externalActivityOpen = false; Toast.makeText(ctx, "Камера недоступна", Toast.LENGTH_SHORT).show() }
+    }
+    LaunchedEffect(Unit) { if (startWith == "camera") openCamera() }
+
+    val dirty = pending.isNotEmpty() || removed.isNotEmpty() || fields.value != initialFields || catId != (card?.categoryId ?: catIdArg ?: catId) || remind >= 0
+    fun leave() { if (dirty) confirmLeave = true else nav.back() }
+
+    fun save() {
+        val cid = catId ?: return
+        if (fields.value.values.all { it.isBlank() } && pending.isEmpty() && (card?.pages?.isEmpty() != false)) {
+            Toast.makeText(ctx, "Заполните хотя бы одно поле или добавьте страницу", Toast.LENGTH_SHORT).show(); return
+        }
+        busy = true
+        scope.launch {
+            val st = app.keeperStore
+            val id = if (card == null) st.createCard(cid, fields.value, effRemind) else {
+                card.pages.filter { it.doc.id in removed }.forEach { st.deletePage(card, it) }
+                val fresh = st.current().cards.first { it.id == card.id }
+                st.updateCard(fresh, cid, fields.value, effRemind, labels = fresh.pages.associate { it.doc.id to (labels.value[it.doc.id] ?: it.label) })
+                card.id
+            }
+            if (id == null) { busy = false; Toast.makeText(ctx, "Не удалось сохранить", Toast.LENGTH_LONG).show(); return@launch }
+            var dup = 0; var fail = 0
+            for (p in pending.toList()) {
+                val c = st.current().cards.first { it.id == id }
+                when (st.addPage(c, Uri.fromFile(p.file), p.mime, p.label)) {
+                    is KeeperStore.AddResult.Ok -> {}
+                    KeeperStore.AddResult.ElsewhereDuplicate -> dup++
+                    KeeperStore.AddResult.Failed -> fail++
+                }
+                Media.wipeFile(p.file)
+            }
+            pending.clear()
+            Thumbs.clear()
+            busy = false
+            if (dup > 0) Toast.makeText(ctx, "Такой файл уже есть в другом документе — пропущен", Toast.LENGTH_LONG).show()
+            if (fail > 0) Toast.makeText(ctx, "Не удалось добавить страниц: $fail", Toast.LENGTH_LONG).show()
+            if (card == null) nav.replace(Route.CardView(id)) else nav.back()
+        }
+    }
+
+    androidx.activity.compose.BackHandler { leave() }
+
+    Screen {
+        Column(Modifier.fillMaxSize().imePadding()) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                TopBar(if (card == null) (if (def.note) "Новая заметка" else "Новый документ") else "Изменить", ::leave)
+                if (card == null || s.categories.size > 1) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("КАТЕГОРИЯ", style = txt(11, 800, Ink2))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        s.categories.forEach { (d, c) ->
+                            val on = c.id == catId
+                            Row(
+                                Modifier.clip(RoundedCornerShape(14.dp)).background(if (on) Navy else Color.White)
+                                    .then(if (on) Modifier else Modifier.border(1.dp, Line, RoundedCornerShape(14.dp))).clickable { catId = c.id }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(Icons.of(d.icon), null, tint = if (on) Color.White else d.style.fg, modifier = Modifier.size(16.dp))
+                                Text(d.name, style = txt(13, 800, if (on) Color.White else Navy))
+                            }
+                        }
+                    }
+                }
+                if (!def.note) {
+                    Text("СТРАНИЦЫ", style = txt(11, 800, Ink2))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        card?.pages?.filter { it.doc.id !in removed }?.forEach { p ->
+                            PageTile(p.label.let { labels.value[p.doc.id] ?: it }, null, p.doc.id, def, p.isPdf) { pageMenu = p }
+                        }
+                        pending.forEach { p -> PageTile(p.label, p.preview, null, def, p.mime == "application/pdf") { pageMenu = p } }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AddSource(Ic.camera, "Камера", Modifier.weight(1f), primary = true, onClick = ::openCamera)
+                        AddSource(Ic.gallery, "Фото", Modifier.weight(1f)) {
+                            app.externalActivityOpen = true; gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                        AddSource(Ic.pdf, "PDF", Modifier.weight(1f)) { app.externalActivityOpen = true; pdf.launch(arrayOf("application/pdf")) }
+                    }
+                }
+                WhiteCard {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val rows = mutableListOf<List<FieldDef>>()
+                        def.fields.forEach { f -> if (!f.wide && f.kind != FieldKind.MULTILINE && rows.lastOrNull()?.let { it.size == 1 && !it[0].wide && it[0].kind != FieldKind.MULTILINE } == true) rows[rows.lastIndex] = rows.last() + f else rows.add(listOf(f)) }
+                        rows.forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                row.forEach { f ->
+                                    val v = fields.value[f.key] ?: ""
+                                    KField(f.label, v,
+                                        { nv -> fields.value = fields.value + (f.key to if (f.kind == FieldKind.DATE) dateMask(v, nv) else nv) },
+                                        Modifier.weight(1f),
+                                        keyboard = when (f.kind) { FieldKind.DATE, FieldKind.NUMBER -> KeyboardType.Number; else -> KeyboardType.Text },
+                                        multiline = f.kind == FieldKind.MULTILINE,
+                                        placeholder = if (f.kind == FieldKind.DATE) "дд.мм.гггг" else "")
+                                }
+                            }
+                        }
+                    }
+                }
+                if (def.fields.any { it.key == "expires" }) WhiteCard {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Напомнить до окончания", style = txt(14, 800))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0 to "Нет", 30 to "30 дн.", 90 to "90 дн.", 180 to "180 дн.").forEach { (d, t) ->
+                                val on = effRemind == d
+                                Text(t, style = txt(13, 800, if (on) Color.White else Navy), modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                                    .background(if (on) Blue else Soft).clickable { remind = d }.padding(horizontal = 12.dp, vertical = 8.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(20.dp, 8.dp, 20.dp, 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GhostButton("Отмена", ::leave, Modifier.weight(1f))
+                if (busy) Box(Modifier.weight(2f).height(56.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
+                else BigButton("Сохранить", ::save, Modifier.weight(2f), icon = Ic.check)
+            }
+        }
+        cropping?.let { b ->
+            CropEditor(b, onCancel = { cropping = null }) { result ->
+                cropping = null
+                scope.launch {
+                    val f = Media.toTempJpeg(ctx, result)
+                    pending.add(Pending(f, "image/jpeg", defaultLabel(), Bitmap.createScaledBitmap(result, 240, (240f * result.height / result.width).toInt().coerceAtLeast(1), true)))
+                }
+            }
+        }
+    }
+
+    when (val m = pageMenu) {
+        is Page -> PageDialog(labels.value[m.doc.id] ?: m.label, { pageMenu = null }, { n -> labels.value = labels.value + (m.doc.id to n); pageMenu = null }) { removed.add(m.doc.id); pageMenu = null }
+        is Pending -> PageDialog(m.label, { pageMenu = null }, { n -> m.label = n; val i = pending.indexOf(m); if (i >= 0) { pending.removeAt(i); pending.add(i, m) }; pageMenu = null }) {
+            pending.remove(m); Media.wipeFile(m.file); pageMenu = null
+        }
+    }
+    if (confirmLeave) ConfirmDialog("Выйти без сохранения?", "Изменения и новые страницы не сохранятся.", "Выйти", { confirmLeave = false }) { confirmLeave = false; nav.back() }
+}
+
+@Composable
+private fun PageTile(label: String, preview: Bitmap?, docId: String?, def: CategoryDef, isPdf: Boolean, onClick: () -> Unit) =
+    Column(Modifier.width(86.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (preview != null) Image(preview.asImageBitmap(), null, Modifier.size(86.dp, 110.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+        else PageThumb(docId, def.style, if (isPdf) "note" else def.icon, Modifier.size(86.dp, 110.dp), 12.dp)
+        Text(label, style = txt(12, 800, Blue2), maxLines = 1)
+    }
+
+@Composable
+private fun AddSource(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, modifier: Modifier, primary: Boolean = false, onClick: () -> Unit) =
+    Column(
+        modifier.height(76.dp).clip(RoundedCornerShape(16.dp)).then(if (primary) Modifier.background(BlueBrush) else Modifier.background(Color.White).border(1.dp, Line, RoundedCornerShape(16.dp)))
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, tint = if (primary) Color.White else Blue2, modifier = Modifier.size(24.dp))
+        Text(text, style = txt(13, 800, if (primary) Color.White else Navy))
+    }
+
+@Composable
+private fun PageDialog(label: String, onDismiss: () -> Unit, onRename: (String) -> Unit, onDelete: () -> Unit) {
+    var v by remember { mutableStateOf(label) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss, containerColor = Color.White,
+        title = { Text("Страница", style = head(18)) },
+        text = { KField("Подпись", v, { v = it.take(30) }, Modifier.fillMaxWidth()) },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { if (v.isNotBlank()) onRename(v.trim()) }) { Text("Готово", style = txt(15, 800, Blue2)) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDelete) { Text("Удалить страницу", style = txt(15, 800, Red)) } },
+    )
+}
+
+/** Поворот и обрезка рамкой с четырьмя углами. */
+@Composable
+private fun CropEditor(src: Bitmap, onCancel: () -> Unit, onDone: (Bitmap) -> Unit) {
+    var bmp by remember { mutableStateOf(src) }
+    var l by remember { mutableStateOf(0.03f) }; var t by remember { mutableStateOf(0.03f) }
+    var r by remember { mutableStateOf(0.97f) }; var b by remember { mutableStateOf(0.97f) }
+    androidx.activity.compose.BackHandler { onCancel() }
+    Column(Modifier.fillMaxSize().background(Color(0xFF0A1330)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SquareButton(Ic.close, "Отмена", onCancel, tint = Color.White, bg = Color(0x22FFFFFF), border = Color(0x33FFFFFF))
+            Text("Обрезать края", style = head(18, Color.White), modifier = Modifier.weight(1f))
+            SquareButton(Ic.rotate, "Повернуть", { bmp = Media.rotate(bmp, 90); l = 0.03f; t = 0.03f; r = 0.97f; b = 0.97f }, tint = Color.White, bg = Color(0x22FFFFFF), border = Color(0x33FFFFFF))
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val ratio = bmp.width.toFloat() / bmp.height
+            val boxRatio = constraints.maxWidth.toFloat() / constraints.maxHeight
+            Box(if (ratio > boxRatio) Modifier.fillMaxWidth().aspectRatio(ratio) else Modifier.fillMaxSize().aspectRatio(ratio, matchHeightConstraintsFirst = true)) {
+                Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                val handle = with(LocalDensity.current) { 28.dp.toPx() }
+                Canvas(Modifier.fillMaxSize().pointerInput(bmp) {
+                    var corner = -1
+                    detectDragGestures(
+                        onDragStart = { p ->
+                            val pts = listOf(Offset(l, t), Offset(r, t), Offset(l, b), Offset(r, b)).map { Offset(it.x * size.width, it.y * size.height) }
+                            corner = pts.indexOfFirst { (it - p).getDistance() < handle * 1.6f }
+                        },
+                        onDrag = { ch, d ->
+                            ch.consume()
+                            val dx = d.x / size.width; val dy = d.y / size.height; val min = 0.12f
+                            when (corner) {
+                                0 -> { l = (l + dx).coerceIn(0f, r - min); t = (t + dy).coerceIn(0f, b - min) }
+                                1 -> { r = (r + dx).coerceIn(l + min, 1f); t = (t + dy).coerceIn(0f, b - min) }
+                                2 -> { l = (l + dx).coerceIn(0f, r - min); b = (b + dy).coerceIn(t + min, 1f) }
+                                3 -> { r = (r + dx).coerceIn(l + min, 1f); b = (b + dy).coerceIn(t + min, 1f) }
+                                else -> {
+                                    val w = r - l; val h = b - t
+                                    l = (l + dx).coerceIn(0f, 1f - w); t = (t + dy).coerceIn(0f, 1f - h); r = l + w; b = t + h
+                                }
+                            }
+                        },
+                    )
+                }) {
+                    val x0 = l * size.width; val y0 = t * size.height; val x1 = r * size.width; val y1 = b * size.height
+                    val shade = Color(0x99000000)
+                    drawRect(shade, Offset.Zero, Size(size.width, y0))
+                    drawRect(shade, Offset(0f, y1), Size(size.width, size.height - y1))
+                    drawRect(shade, Offset(0f, y0), Size(x0, y1 - y0))
+                    drawRect(shade, Offset(x1, y0), Size(size.width - x1, y1 - y0))
+                    drawRect(Color.White, Offset(x0, y0), Size(x1 - x0, y1 - y0), style = Stroke(2.dp.toPx()))
+                    listOf(Offset(x0, y0), Offset(x1, y0), Offset(x0, y1), Offset(x1, y1)).forEach {
+                        drawCircle(Color(0xFF3D7BFF), 11.dp.toPx(), it); drawCircle(Color.White, 11.dp.toPx(), it, style = Stroke(3.dp.toPx()))
+                    }
+                }
+            }
+        }
+        Text("Перетащите углы к краям документа", style = txt(13, 700, Color(0xFFB9C8EA)), modifier = Modifier.align(Alignment.CenterHorizontally))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GhostButton("Без обрезки", { onDone(bmp) }, Modifier.weight(1f), color = Color.White, borderColor = Color(0x55FFFFFF))
+            BigButton("Готово", { onDone(Media.crop(bmp, l, t, r, b)) }, Modifier.weight(1f), icon = Ic.crop)
+        }
+    }
+}

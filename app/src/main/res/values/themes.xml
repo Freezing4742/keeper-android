@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.LibreCrate.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/keeper_splash</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.LibreCrate</item>
+    </style>
+    <style name="Theme.LibreCrate" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

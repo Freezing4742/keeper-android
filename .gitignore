@@ -1,0 +1,56 @@
+*.iml
+.gradle
+/local.properties
+.idea/
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+.cargo
+*.so
+
+# Module build outputs
+app/build/
+vault-reader/build/
+reader-pdf/build/
+reader-epub/build/
+vault-native-android/build/
+
+# Test reports
+app/build/reports/
+
+# UniFFI generated bindings
+generated/
+vault-reader/build/reports/
+reader-pdf/build/reports/
+reader-epub/build/reports/
+*.test-results/
+
+# Signing keys (never commit these)
+*.jks
+*.keystore
+release.properties
+
+# OS files
+*.swp
+*.swo
+*~
+Thumbs.db
+
+# Environment
+.env
+
+# Rust build artifacts (vault-native workspace)
+vault-native/target/
+vault-native/vendor/
+
+# Packaging output
+out/
+
+# docs
+/old_docs
+/Download
+/releases
+/.opencode
+/ideas

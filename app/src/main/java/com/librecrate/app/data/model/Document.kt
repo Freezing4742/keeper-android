@@ -1,0 +1,27 @@
+package com.librecrate.app.data.model
+
+data class Document(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val title: String = "",
+    val fileName: String = "",
+    val mimeType: String = "",
+    val filePath: String = "",
+    val fileSize: Long = 0,
+    val pageCount: Int = 0,
+    val author: String = "",
+    val description: String = "",
+    val thumbnailPath: String? = null,
+    val importedAt: Long = System.currentTimeMillis(),
+    val lastOpenedAt: Long = 0,
+    val modifiedAt: Long = importedAt,
+    val isFavorite: Boolean = false,
+    val isConflict: Boolean = false,
+    val conflictWith: String? = null,
+    val collectionId: String? = null,
+    val encryptionIv: ByteArray? = null,
+    val barcodeFormat: String? = null,
+    val barcodeValue: String? = null,
+    val currentPage: Int = 0,
+    val readingPosition: String? = null,
+    val contentHash: String? = null,
+)

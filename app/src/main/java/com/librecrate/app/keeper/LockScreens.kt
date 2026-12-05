@@ -1,0 +1,257 @@
+package com.librecrate.app.keeper
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
+import com.librecrate.app.LibreCrateApplication
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+private fun Logo() = Box(
+    Modifier.size(96.dp).shadow(18.dp, RoundedCornerShape(30.dp), spotColor = Blue).clip(RoundedCornerShape(30.dp)).background(BlueBrush),
+    contentAlignment = Alignment.Center,
+) { Icon(Ic.shield, null, tint = Color.White, modifier = Modifier.size(50.dp)) }
+
+/** Поле ввода в стиле макета; для паролей — со «глазком» (показать/скрыть). */
+@Composable
+fun KField(
+    label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
+    password: Boolean = false, keyboard: KeyboardType = KeyboardType.Text, multiline: Boolean = false,
+    placeholder: String = "", imeAction: ImeAction = ImeAction.Next, onDone: () -> Unit = {},
+) {
+    var show by remember { mutableStateOf(false) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (label.isNotEmpty()) Text(label, style = txt(12, 800, Ink2))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Field).border(1.dp, Line, RoundedCornerShape(14.dp))
+                .padding(start = 14.dp, end = if (password) 6.dp else 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f).padding(vertical = if (multiline) 12.dp else 0.dp).height(if (multiline) 110.dp else 48.dp), contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart) {
+                if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, style = txt(15, 600, Ink2.copy(alpha = .55f)))
+                BasicTextField(
+                    value, onChange, singleLine = !multiline, textStyle = txt(15, 700),
+                    visualTransformation = if (password && !show) PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboard, imeAction = if (multiline) ImeAction.Default else imeAction, autoCorrect = !password && keyboard == KeyboardType.Text),
+                    keyboardActions = KeyboardActions(onDone = { onDone() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (password) Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Soft).clickable(onClickLabel = if (show) "Скрыть пароль" else "Показать пароль") { show = !show },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Ic.eye, if (show) "Скрыть пароль" else "Показать пароль", tint = if (show) Blue else Blue2, modifier = Modifier.size(20.dp)) }
+        }
+    }
+}
+
+@Composable
+fun ErrorText(msg: String?) {
+    if (msg != null) Text(msg, style = txt(13, 700, Red), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFECEC)).padding(10.dp))
+}
+
+/** Вход: отпечаток (если включён) или пароль хранилища. */
+@Composable
+fun LockScreen(onOpen: () -> Unit) {
+    val ctx = LocalContext.current
+    val app = ctx.applicationContext as LibreCrateApplication
+    val scope = rememberCoroutineScope()
+    var pw by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val bio = remember { Bio.enabled(ctx) && Bio.available(ctx) }
+
+    fun openWithKey(key: ByteArray) {
+        busy = true
+        scope.launch {
+            app.encryptionManager.setSessionKey(key); key.fill(0)
+            if (app.openVault()) onOpen() else { app.lockSession(); err = "Ключ не подошёл — войдите паролем" }
+            busy = false
+        }
+    }
+    fun bioPrompt() {
+        val act = ctx as? FragmentActivity ?: return
+        Bio.unlock(act, ::openWithKey) { e -> if (e != null) err = e }
+    }
+    fun byPassword() {
+        if (pw.isEmpty() || busy) return
+        busy = true; err = null
+        scope.launch {
+            val ok = withContext(Dispatchers.Default) { runCatching { app.encryptionManager.verifyPassword(pw) }.getOrDefault(false) }
+            if (ok && app.openVault()) { pw = ""; onOpen() } else err = if (ok) "Не удалось открыть базу" else "Неверный пароль"
+            busy = false
+        }
+    }
+    LaunchedEffect(Unit) { if (bio) bioPrompt() }
+
+    Screen {
+        Column(
+            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            Spacer(Modifier.height(20.dp))
+            Logo()
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Хранитель", style = head(26))
+                Text("Документы зашифрованы на этом телефоне", style = txt(14, 600, Ink2), textAlign = TextAlign.Center)
+            }
+            if (bio) Column(
+                Modifier.padding(top = 18.dp).size(150.dp).shadow(16.dp, CircleShape, spotColor = Blue2).clip(CircleShape).background(Color.White)
+                    .border(1.dp, Line, CircleShape).clickable(onClickLabel = "Войти по отпечатку пальца") { bioPrompt() },
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(Ic.finger, null, tint = Blue, modifier = Modifier.size(64.dp))
+                Text("Отпечаток", style = txt(12, 800, Blue2))
+            }
+            Spacer(Modifier.height(24.dp))
+            KField(if (bio) "Или пароль хранилища" else "Пароль хранилища", pw, { pw = it; err = null }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::byPassword)
+            ErrorText(err)
+            if (busy) CircularProgressIndicator(color = Blue)
+            else BigButton("Открыть", ::byPassword, Modifier.fillMaxWidth(), enabled = pw.isNotEmpty())
+            Text("AES-256 · ключ из пароля (Argon2id) · без пароля не прочитать даже с разблокированного телефона",
+                style = txt(12, 600, Ink2), textAlign = TextAlign.Center)
+        }
+    }
+}
+
+/** Первый запуск: новое хранилище или восстановление из MEGA. */
+@Composable
+fun SetupScreen(onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val app = ctx.applicationContext as LibreCrateApplication
+    val scope = rememberCoroutineScope()
+    var restore by remember { mutableStateOf(false) }
+    var pw by remember { mutableStateOf("") }
+    var pw2 by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var megaPw by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var useBio by remember { mutableStateOf(Bio.available(ctx)) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun finish() {
+        val act = ctx as? FragmentActivity
+        val key = app.encryptionManager.getMasterKeyForSession()
+        if (useBio && act != null && key != null) Bio.enable(act, key) { onDone() } else onDone()
+    }
+    fun create() {
+        err = when {
+            pw.length < 8 -> "Пароль — не короче 8 символов"
+            !restore && pw != pw2 -> "Пароли не совпадают"
+            restore && (email.isBlank() || megaPw.isEmpty()) -> "Введите почту и пароль MEGA"
+            else -> null
+        }
+        if (err != null) return
+        busy = true
+        scope.launch {
+            if (restore) {
+                val e = app.keeperSync.restoreFromCloud(email, megaPw, code, pw)
+                if (e != null) { err = e; busy = false; return@launch }
+                val ok = withContext(Dispatchers.Default) { app.encryptionManager.verifyPassword(pw) }
+                if (!ok || !app.openVault()) { err = "Копия восстановлена, но пароль не подошёл"; busy = false; return@launch }
+            } else {
+                val ok = withContext(Dispatchers.Default) { app.encryptionManager.initializeWithPassword(pw) }
+                if (!ok || !app.openVault()) { err = "Не удалось создать хранилище"; busy = false; return@launch }
+            }
+            pw = ""; pw2 = ""; megaPw = ""
+            busy = false
+            finish()
+        }
+    }
+
+    Screen {
+        Column(
+            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Logo()
+            Text("Хранитель", style = head(26))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(false to "Новое хранилище", true to "Из MEGA").forEach { (v, t) ->
+                    val on = restore == v
+                    Box(
+                        Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp))
+                            .then(if (on) Modifier.background(BlueBrush) else Modifier.background(Color.White).border(1.dp, Line, RoundedCornerShape(14.dp)))
+                            .clickable { restore = v; err = null },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(t, style = txt(14, 800, if (on) Color.White else Navy)) }
+                }
+            }
+            WhiteCard {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (restore) {
+                        Text("Копия хранителя из папки /${KeeperSync.FOLDER} в MEGA", style = txt(13, 700, Ink2))
+                        KField("Почта MEGA", email, { email = it }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Email)
+                        KField("Пароль MEGA", megaPw, { megaPw = it }, Modifier.fillMaxWidth(), password = true)
+                        KField("Код 2FA (если включён)", code, { code = it.filter(Char::isDigit).take(6) }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Number)
+                        KField("Пароль хранителя", pw, { pw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::create)
+                    } else {
+                        Text("Пароль шифрует все документы. Восстановить его нельзя — запишите в надёжном месте.", style = txt(13, 700, Ink2))
+                        KField("Пароль хранителя", pw, { pw = it }, Modifier.fillMaxWidth(), password = true)
+                        KField("Повторите пароль", pw2, { pw2 = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::create)
+                    }
+                    if (Bio.available(ctx)) Row(
+                        Modifier.fillMaxWidth().clickable { useBio = !useBio }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Входить по отпечатку", style = txt(14, 700))
+                        Check(useBio)
+                    }
+                }
+            }
+            ErrorText(err)
+            if (busy) CircularProgressIndicator(color = Blue)
+            else BigButton(if (restore) "Восстановить" else "Создать хранилище", ::create, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+fun Check(on: Boolean) = Box(
+    Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).then(if (on) Modifier.background(Blue) else Modifier.border(2.dp, Color(0xFFA9B8D6), RoundedCornerShape(7.dp))),
+    contentAlignment = Alignment.Center,
+) { if (on) Icon(Ic.check, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
