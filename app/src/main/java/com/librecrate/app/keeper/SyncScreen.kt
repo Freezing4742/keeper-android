@@ -58,8 +58,8 @@ private fun agoText(at: Long): String {
     return when {
         min < 1 -> tr("только что")
         min < 60 -> trf("{0} мин назад", min)
-        min < 24 * 60 -> tr("сегодня в ") + SimpleDateFormat("HH:mm", Locale("ru")).format(Date(at))
-        else -> SimpleDateFormat("d MMM, HH:mm", Locale("ru")).format(Date(at))
+        min < 24 * 60 -> tr("сегодня в ") + SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(at))
+        else -> SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(at))
     }
 }
 

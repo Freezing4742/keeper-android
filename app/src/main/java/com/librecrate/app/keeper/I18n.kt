@@ -375,7 +375,22 @@ object I18n {
     "Хранитель {0} · на основе LibreCrate (AGPL-3.0) · шрифты Unbounded и Manrope (OFL)" to arrayOf("Keeper {0} · based on LibreCrate (AGPL-3.0) · fonts Unbounded and Manrope (OFL)", "Hüter {0} · basiert auf LibreCrate (AGPL-3.0) · Schriften Unbounded und Manrope (OFL)"),
     "до {0}" to arrayOf("until {0}", "bis {0}"),
     "не удалось записать {0}" to arrayOf("could not write {0}", "{0} konnte nicht geschrieben werden"),
-    "ВЛОЖЕНИЯ" to arrayOf("ATTACHMENTS", "ANHÄNGE")
+    "ВЛОЖЕНИЯ" to arrayOf("ATTACHMENTS", "ANHÄNGE"),
+    "Не удалось проверить обновление: {0}" to arrayOf("Could not check for updates: {0}", "Update-Prüfung fehlgeschlagen: {0}"),
+    "Не удалось скачать обновление: {0}" to arrayOf("Could not download the update: {0}", "Update konnte nicht heruntergeladen werden: {0}"),
+    "файл обновления повреждён (контрольная сумма не совпала)" to arrayOf("update file is damaged (checksum mismatch)", "Update-Datei beschädigt (Prüfsumme stimmt nicht)"),
+    "Доступна версия {0}" to arrayOf("Version {0} available", "Version {0} verfügbar"),
+    "Скачивание {0}%" to arrayOf("Downloading {0}%", "Wird geladen {0}%"),
+    "Скачано — можно установить" to arrayOf("Downloaded — ready to install", "Heruntergeladen — bereit zur Installation"),
+    "Установить" to arrayOf("Install", "Installieren"),
+    "Скачать" to arrayOf("Download", "Herunterladen"),
+    "Скрыть" to arrayOf("Hide", "Ausblenden"),
+    "ОБНОВЛЕНИЯ" to arrayOf("UPDATES", "UPDATES"),
+    "Раз в сутки при открытии, с GitHub" to arrayOf("Once a day on opening, from GitHub", "Einmal täglich beim Öffnen, von GitHub"),
+    "Скачивать автоматически" to arrayOf("Download automatically", "Automatisch herunterladen"),
+    "Версия {0} · проверено: {1}" to arrayOf("Version {0} · checked: {1}", "Version {0} · geprüft: {1}"),
+    "Установлена последняя версия" to arrayOf("Latest version installed", "Neueste Version installiert"),
+    "Проверить сейчас" to arrayOf("Check now", "Jetzt prüfen")
     )
 
     fun t(ru: String): String = if (lang == 0) ru else T[ru]?.get(lang - 1) ?: ru

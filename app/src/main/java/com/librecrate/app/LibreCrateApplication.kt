@@ -27,6 +27,7 @@ class LibreCrateApplication : Application() {
     val keeperStore: com.librecrate.app.keeper.KeeperStore by lazy {
         com.librecrate.app.keeper.KeeperStore(this, vaultRepository, documentImporter)
     }
+    val appUpdate: com.librecrate.app.keeper.AppUpdate by lazy { com.librecrate.app.keeper.AppUpdate(this) }
     val keeperSync: com.librecrate.app.keeper.KeeperSync by lazy {
         com.librecrate.app.keeper.KeeperSync(this, vaultRepository, backupManager, keeperStore, encryptionManager)
     }

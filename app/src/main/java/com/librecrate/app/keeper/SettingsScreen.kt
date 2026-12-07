@@ -131,6 +131,7 @@ fun SettingsScreen(nav: Navigator) {
                     }
                 }
             }
+            UpdateSettings()
             Text(trf("Хранитель {0} · на основе LibreCrate (AGPL-3.0) · шрифты Unbounded и Manrope (OFL)", BuildConfig.VERSION_NAME), style = txt(12, 600, Ink2))
         }
     }

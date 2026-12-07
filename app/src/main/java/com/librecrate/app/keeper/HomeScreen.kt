@@ -57,6 +57,7 @@ fun HomeScreen(nav: Navigator) {
     var q by remember { mutableStateOf("") }
     var addCat by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { app.keeperStore.seedCategories() }
+    LaunchedEffect(Unit) { app.appUpdate.onAppOpen() }
 
     val catsById = snap.categories.associate { it.second.id to it.first }
     val expiring = snap.cards.filter { it.isExpiringSoon }.sortedBy { it.daysLeft() }
@@ -76,7 +77,7 @@ fun HomeScreen(nav: Navigator) {
                         sync.needsCloudPassword -> tr("MEGA · пароль")
                         sync.lastError != null -> tr("MEGA · ошибка")
                         sync.lastAt > 0 -> "MEGA · " + SimpleDateFormat(
-                            if (System.currentTimeMillis() - sync.lastAt < 20 * 3600_000L) "HH:mm" else "d MMM", Locale("ru")).format(Date(sync.lastAt))
+                            if (System.currentTimeMillis() - sync.lastAt < 20 * 3600_000L) "HH:mm" else "d MMM", Locale.getDefault()).format(Date(sync.lastAt))
                         else -> "MEGA"
                     }
                     Row(
@@ -104,6 +105,7 @@ fun HomeScreen(nav: Navigator) {
                         Icon(Ic.close, tr("Очистить поиск"), tint = Ink2, modifier = Modifier.size(18.dp))
                     }
                 }
+                UpdateBanner()
             }
             if (q.isNotBlank()) {
                 LazyVerticalGrid(GridCells.Fixed(1), Modifier.weight(1f), contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 110.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
