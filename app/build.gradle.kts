@@ -158,3 +158,9 @@ dependencies {
 }
 
 
+
+// Тексты интерфейса в коде — русские, переводы en/de по языку телефона; тесты проверяют русские тексты
+tasks.withType<Test>().configureEach {
+    systemProperty("user.language", "ru")
+    systemProperty("user.country", "RU")
+}

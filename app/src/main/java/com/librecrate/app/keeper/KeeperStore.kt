@@ -183,7 +183,7 @@ class KeeperStore(
         }
         val homeless = left.filter { it.mimeType == MIME_CARD && (it.collectionId == null || it.collectionId !in liveCols) }
         if (homeless.isNotEmpty()) {
-            if (RESTORED_ID !in liveCols) vault.addCollection(Collection(id = RESTORED_ID, name = "Восстановленные", icon = "folder", sortOrder = 999))
+            if (RESTORED_ID !in liveCols) vault.addCollection(Collection(id = RESTORED_ID, name = tr("Восстановленные"), icon = "folder", sortOrder = 999))
             homeless.forEach { c ->
                 save(c, c.title, c.description, RESTORED_ID)
                 left.filter { it.author == PAGE_PREFIX + c.id }.forEach { p -> save(p, p.title, p.description, RESTORED_ID, p.author) }
@@ -210,7 +210,7 @@ class KeeperStore(
         vault.updateDocumentFull(d.id, title, author, description, collectionId, d.isFavorite, false, null, d.currentPage, d.readingPosition)
 
     private fun titleOf(f: Map<String, String>) =
-        listOf("owner", "title", "model", "address", "number").firstNotNullOfOrNull { f[it]?.trim()?.takeIf { s -> s.isNotEmpty() } } ?: "Документ"
+        listOf("owner", "title", "model", "address", "number").firstNotNullOfOrNull { f[it]?.trim()?.takeIf { s -> s.isNotEmpty() } } ?: tr("Документ")
 
     private fun searchText(f: Map<String, String>) = f.values.joinToString("\n")
 

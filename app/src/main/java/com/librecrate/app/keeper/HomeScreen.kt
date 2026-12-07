@@ -69,25 +69,25 @@ fun HomeScreen(nav: Navigator) {
         Column(Modifier.fillMaxSize()) {
             Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Документы", style = head(26), modifier = Modifier.weight(1f))
+                    Text(tr("Документы"), style = head(26), modifier = Modifier.weight(1f))
                     val chip = when {
-                        !sync.connected -> "MEGA выкл."
+                        !sync.connected -> tr("MEGA выкл.")
                         sync.busy -> "MEGA · …"
-                        sync.needsCloudPassword -> "MEGA · пароль"
-                        sync.lastError != null -> "MEGA · ошибка"
+                        sync.needsCloudPassword -> tr("MEGA · пароль")
+                        sync.lastError != null -> tr("MEGA · ошибка")
                         sync.lastAt > 0 -> "MEGA · " + SimpleDateFormat(
                             if (System.currentTimeMillis() - sync.lastAt < 20 * 3600_000L) "HH:mm" else "d MMM", Locale("ru")).format(Date(sync.lastAt))
                         else -> "MEGA"
                     }
                     Row(
                         Modifier.clip(RoundedCornerShape(20.dp)).background(Color.White).border(1.dp, Line2, RoundedCornerShape(20.dp))
-                            .clickable(onClickLabel = "Синхронизация") { nav.go(Route.Sync) }.padding(horizontal = 10.dp, vertical = 7.dp),
+                            .clickable(onClickLabel = tr("Синхронизация")) { nav.go(Route.Sync) }.padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(Ic.sync, null, tint = if (sync.lastError != null) Red else Blue, modifier = Modifier.size(14.dp))
                         Text(chip, style = txt(12, 800, if (sync.lastError != null) Red else Blue2))
                     }
-                    SquareButton(Ic.settings, "Настройки", { nav.go(Route.Settings) }, size = 48.dp)
+                    SquareButton(Ic.settings, tr("Настройки"), { nav.go(Route.Settings) }, size = 48.dp)
                 }
                 Row(
                     Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).border(1.dp, Line, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp),
@@ -95,19 +95,19 @@ fun HomeScreen(nav: Navigator) {
                 ) {
                     Icon(Ic.search, null, tint = Ink2, modifier = Modifier.size(18.dp))
                     Box(Modifier.weight(1f)) {
-                        if (q.isEmpty()) Text("Поиск: имя, номер, заметка", style = txt(14, 600, Ink2.copy(alpha = .7f)))
+                        if (q.isEmpty()) Text(tr("Поиск: имя, номер, заметка"), style = txt(14, 600, Ink2.copy(alpha = .7f)))
                         BasicTextField(q, { q = it }, singleLine = true, textStyle = txt(14, 700),
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrect = false),
-                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Поиск" })
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = tr("Поиск") })
                     }
-                    if (q.isNotEmpty()) Box(Modifier.size(48.dp).clickable(onClickLabel = "Очистить поиск", role = androidx.compose.ui.semantics.Role.Button) { q = "" }, contentAlignment = Alignment.Center) {
-                        Icon(Ic.close, "Очистить поиск", tint = Ink2, modifier = Modifier.size(18.dp))
+                    if (q.isNotEmpty()) Box(Modifier.size(48.dp).clickable(onClickLabel = tr("Очистить поиск"), role = androidx.compose.ui.semantics.Role.Button) { q = "" }, contentAlignment = Alignment.Center) {
+                        Icon(Ic.close, tr("Очистить поиск"), tint = Ink2, modifier = Modifier.size(18.dp))
                     }
                 }
             }
             if (q.isNotBlank()) {
                 LazyVerticalGrid(GridCells.Fixed(1), Modifier.weight(1f), contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 110.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    item { Text(if (found.isEmpty()) "Ничего не найдено" else "Найдено: ${found.size}", style = txt(12, 800, Ink2)) }
+                    item { Text(if (found.isEmpty()) tr("Ничего не найдено") else trf("Найдено: {0}", found.size), style = txt(12, 800, Ink2)) }
                     items(found, key = { it.id }) { c ->
                         val cat = catsById[c.categoryId] ?: BASE_CATEGORIES.last()
                         CardRow(c, cat) { nav.go(Route.CardView(c.id)) }
@@ -123,9 +123,9 @@ fun HomeScreen(nav: Navigator) {
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Tint).border(1.dp, Line2, RoundedCornerShape(18.dp)).padding(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Есть несохранённый документ (форма была открыта при блокировке)", style = txt(13, 800, Navy), modifier = Modifier.weight(1f))
-                        GhostButton("Удалить", { Draft.discard(ctx); hasDraft = false }, height = 44.dp, color = Red)
-                        GhostButton("Открыть", { hasDraft = false; nav.go(Route.Edit(null, null, "draft")) }, height = 44.dp)
+                        Text(tr("Есть несохранённый документ (форма была открыта при блокировке)"), style = txt(13, 800, Navy), modifier = Modifier.weight(1f))
+                        GhostButton(tr("Удалить"), { Draft.discard(ctx); hasDraft = false }, height = 44.dp, color = Red)
+                        GhostButton(tr("Открыть"), { hasDraft = false; nav.go(Route.Edit(null, null, "draft")) }, height = 44.dp)
                     }
                 }
                 if (expiring.isNotEmpty()) item(span = { GridItemSpan(2) }) {
@@ -138,7 +138,7 @@ fun HomeScreen(nav: Navigator) {
                             Icon(Ic.clock, null, tint = Color.White, modifier = Modifier.size(20.dp))
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Скоро истекают: " + plural(expiring.size.toLong(), "документ", "документа", "документов"), style = txt(14, 800, Color(0xFF6E3A00)))
+                            Text(tr("Скоро истекают: ") + plural(expiring.size.toLong(), tr("документ"), tr("документа"), tr("документов")), style = txt(14, 800, Color(0xFF6E3A00)))
                             Text(expiring.take(2).joinToString(" · ") { c -> "${catsById[c.categoryId]?.name?.substringBefore(' ') ?: c.title} — ${leftText(c.daysLeft()!!)}" },
                                 style = txt(12, 700, Color(0xFF7A4100)), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
@@ -146,8 +146,8 @@ fun HomeScreen(nav: Navigator) {
                 }
                 item(span = { GridItemSpan(2) }) {
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                        Text("КАТЕГОРИИ", style = txt(12, 800, Ink2), modifier = Modifier.weight(1f))
-                        Text(plural(snap.cards.size.toLong(), "документ", "документа", "документов"), style = txt(12, 700, Ink2))
+                        Text(tr("КАТЕГОРИИ"), style = txt(12, 800, Ink2), modifier = Modifier.weight(1f))
+                        Text(plural(snap.cards.size.toLong(), tr("документ"), tr("документа"), tr("документов")), style = txt(12, 700, Ink2))
                     }
                 }
                 items(snap.categories, key = { it.second.id }) { (def, col) ->
@@ -171,16 +171,16 @@ fun HomeScreen(nav: Navigator) {
                         Modifier.fillMaxWidth().height(66.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = .5f))
                             .border(2.dp, Line2, RoundedCornerShape(18.dp)).clickable { addCat = true },
                         contentAlignment = Alignment.Center,
-                    ) { Text("+ Своя категория", style = txt(13, 800, Blue2)) }
+                    ) { Text(tr("+ Своя категория"), style = txt(13, 800, Blue2)) }
                 }
             }
         }
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BigButton("Добавить документ", { nav.go(Route.Edit(null, null)) }, Modifier.weight(1f).height(60.dp), icon = Ic.camera, height = 60.dp)
-            SquareButton(Ic.lock, "Заблокировать", { app.lockSession() }, size = 60.dp)
+            BigButton(tr("Добавить документ"), { nav.go(Route.Edit(null, null)) }, Modifier.weight(1f).height(60.dp), icon = Ic.camera, height = 60.dp)
+            SquareButton(Ic.lock, tr("Заблокировать"), { app.lockSession() }, size = 60.dp)
         }
     }
-    if (addCat) NameDialog("Новая категория", "", "Создать", { addCat = false }) { name ->
+    if (addCat) NameDialog(tr("Новая категория"), "", tr("Создать"), { addCat = false }) { name ->
         addCat = false
         scope.launch { val id = app.keeperStore.addCategory(name); nav.go(Route.Category(id)) }
     }

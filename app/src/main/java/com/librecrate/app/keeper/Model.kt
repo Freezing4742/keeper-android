@@ -36,11 +36,11 @@ data class CategoryDef(
     val fields: List<FieldDef>, val note: Boolean = false, val defaultRemindDays: Int = 90,
 )
 
-private val F_OWNER = FieldDef("owner", "Владелец", wide = true)
-private val F_NUMBER = FieldDef("number", "Номер")
-private val F_ISSUED = FieldDef("issued", "Выдан", FieldKind.DATE)
-private val F_EXPIRES = FieldDef("expires", "Действует до", FieldKind.DATE)
-private val F_NOTE = FieldDef("note", "Заметка", FieldKind.MULTILINE, wide = true)
+private val F_OWNER = FieldDef("owner", tr("ФИО"), wide = true)
+private val F_NUMBER = FieldDef("number", tr("Номер"))
+private val F_ISSUED = FieldDef("issued", tr("Выдан"), FieldKind.DATE)
+private val F_EXPIRES = FieldDef("expires", tr("Действует до"), FieldKind.DATE)
+private val F_NOTE = FieldDef("note", tr("Заметка"), FieldKind.MULTILINE, wide = true)
 
 object Icons {
     val paths = mapOf(
@@ -62,32 +62,32 @@ object Icons {
 private fun st(bg: Long, fg: Long) = CatStyle(Color(bg), Color(fg))
 
 val BASE_CATEGORIES = listOf(
-    CategoryDef("k-pass", "Загранпаспорта", "pass", st(0xFFDCE8FF, 0xFF1B3FBF), listOf(
-        F_OWNER, FieldDef("owner_lat", "ФИО латиницей", wide = true), F_NUMBER, FieldDef("country", "Страна"),
-        F_ISSUED, F_EXPIRES, FieldDef("authority", "Кем выдан", wide = true)), defaultRemindDays = 180),
-    CategoryDef("k-id", "Паспорта и ID", "id", st(0xFFD7F3EC, 0xFF0E8A74), listOf(
-        F_OWNER, F_NUMBER, FieldDef("birth", "Дата рождения", FieldKind.DATE), F_ISSUED, F_EXPIRES,
-        FieldDef("authority", "Кем выдан", wide = true))),
-    CategoryDef("k-drive", "Водительские права", "car", st(0xFFFFE9D3, 0xFFC45A00), listOf(
-        F_OWNER, F_NUMBER, FieldDef("cats", "Категории"), F_ISSUED, F_EXPIRES)),
-    CategoryDef("k-notes", "Заметки", "note", st(0xFFECE4FF, 0xFF6A3FD6), listOf(
-        FieldDef("title", "Заголовок", wide = true), FieldDef("text", "Текст", FieldKind.MULTILINE, wide = true)), note = true, defaultRemindDays = 0),
-    CategoryDef("k-visa", "Визы и ВНЖ", "visa", st(0xFFE2F0FF, 0xFF1F6FB8), listOf(
-        F_OWNER, FieldDef("country", "Страна"), FieldDef("type", "Тип"), F_NUMBER,
-        FieldDef("from", "Действует с", FieldKind.DATE), F_EXPIRES)),
-    CategoryDef("k-med", "Медицина и страховки", "med", st(0xFFFFE4EA, 0xFFB4234A), listOf(
-        F_OWNER, FieldDef("company", "Страховая / клиника", wide = true), FieldDef("number", "Номер полиса"),
-        FieldDef("phone", "Телефон"), F_EXPIRES, F_NOTE)),
-    CategoryDef("k-auto", "Авто", "auto", st(0xFFFFF1CC, 0xFF8A6100), listOf(
-        FieldDef("model", "Марка и модель", wide = true), FieldDef("plate", "Госномер"), FieldDef("vin", "VIN"),
-        FieldDef("number", "Номер документа"), F_EXPIRES)),
-    CategoryDef("k-bank", "Банк и карты", "card", st(0xFFE3F6E0, 0xFF2E7D32), listOf(
-        F_OWNER, FieldDef("bank", "Банк"), F_NUMBER, F_EXPIRES, F_NOTE)),
-    CategoryDef("k-deal", "Договоры", "deal", st(0xFFEEF1F6, 0xFF3E4C66), listOf(
-        FieldDef("title", "Название", wide = true), FieldDef("party", "Сторона"), F_NUMBER,
-        FieldDef("date", "Дата", FieldKind.DATE), F_EXPIRES, F_NOTE)),
-    CategoryDef("k-home", "Жильё", "home", st(0xFFE6F7FA, 0xFF0B7285), listOf(
-        FieldDef("address", "Адрес", wide = true), F_NUMBER, FieldDef("date", "Дата", FieldKind.DATE), F_EXPIRES, F_NOTE), defaultRemindDays = 30),
+    CategoryDef("k-pass", tr("Загранпаспорта"), "pass", st(0xFFDCE8FF, 0xFF1B3FBF), listOf(
+        F_OWNER, FieldDef("owner_lat", tr("ФИО латиницей"), wide = true), F_NUMBER, FieldDef("country", tr("Страна")),
+        F_ISSUED, F_EXPIRES, FieldDef("authority", tr("Кем выдан"), wide = true)), defaultRemindDays = 180),
+    CategoryDef("k-id", tr("Паспорта и ID"), "id", st(0xFFD7F3EC, 0xFF0E8A74), listOf(
+        F_OWNER, F_NUMBER, FieldDef("birth", tr("Дата рождения"), FieldKind.DATE), F_ISSUED, F_EXPIRES,
+        FieldDef("authority", tr("Кем выдан"), wide = true))),
+    CategoryDef("k-drive", tr("Водительские права"), "car", st(0xFFFFE9D3, 0xFFC45A00), listOf(
+        F_OWNER, F_NUMBER, FieldDef("cats", tr("Категории")), F_ISSUED, F_EXPIRES)),
+    CategoryDef("k-notes", tr("Заметки"), "note", st(0xFFECE4FF, 0xFF6A3FD6), listOf(
+        FieldDef("title", tr("Заголовок"), wide = true), FieldDef("text", tr("Текст"), FieldKind.MULTILINE, wide = true)), note = true, defaultRemindDays = 0),
+    CategoryDef("k-visa", tr("Визы и ВНЖ"), "visa", st(0xFFE2F0FF, 0xFF1F6FB8), listOf(
+        F_OWNER, FieldDef("country", tr("Страна")), FieldDef("type", tr("Тип")), F_NUMBER,
+        FieldDef("from", tr("Действует с"), FieldKind.DATE), F_EXPIRES)),
+    CategoryDef("k-med", tr("Медицина и страховки"), "med", st(0xFFFFE4EA, 0xFFB4234A), listOf(
+        F_OWNER, FieldDef("company", tr("Страховая / клиника"), wide = true), FieldDef("number", tr("Номер полиса")),
+        FieldDef("phone", tr("Телефон")), F_EXPIRES, F_NOTE)),
+    CategoryDef("k-auto", tr("Авто"), "auto", st(0xFFFFF1CC, 0xFF8A6100), listOf(
+        FieldDef("model", tr("Марка и модель"), wide = true), FieldDef("plate", tr("Госномер")), FieldDef("vin", "VIN"),
+        FieldDef("number", tr("Номер документа")), F_EXPIRES)),
+    CategoryDef("k-bank", tr("Банк и карты"), "card", st(0xFFE3F6E0, 0xFF2E7D32), listOf(
+        F_OWNER, FieldDef("bank", tr("Банк")), F_NUMBER, F_EXPIRES, F_NOTE)),
+    CategoryDef("k-deal", tr("Договоры"), "deal", st(0xFFEEF1F6, 0xFF3E4C66), listOf(
+        FieldDef("title", tr("Название"), wide = true), FieldDef("party", tr("Сторона")), F_NUMBER,
+        FieldDef("date", tr("Дата"), FieldKind.DATE), F_EXPIRES, F_NOTE)),
+    CategoryDef("k-home", tr("Жильё"), "home", st(0xFFE6F7FA, 0xFF0B7285), listOf(
+        FieldDef("address", tr("Адрес"), wide = true), F_NUMBER, FieldDef("date", tr("Дата"), FieldKind.DATE), F_EXPIRES, F_NOTE), defaultRemindDays = 30),
 )
 
 private val CUSTOM_STYLES = listOf(st(0xFFDCE8FF, 0xFF1B3FBF), st(0xFFD7F3EC, 0xFF0E8A74), st(0xFFFFE9D3, 0xFFC45A00), st(0xFFECE4FF, 0xFF6A3FD6), st(0xFFFFE4EA, 0xFFB4234A))
@@ -114,7 +114,7 @@ data class Card(
     val id get() = doc.id
     val categoryId get() = doc.collectionId
     val title: String get() = fields["owner"]?.takeIf { it.isNotBlank() } ?: fields["title"]?.takeIf { it.isNotBlank() }
-        ?: fields["model"]?.takeIf { it.isNotBlank() } ?: fields["address"]?.takeIf { it.isNotBlank() } ?: doc.title.ifBlank { "Без названия" }
+        ?: fields["model"]?.takeIf { it.isNotBlank() } ?: fields["address"]?.takeIf { it.isNotBlank() } ?: doc.title.ifBlank { tr("Без названия") }
     val expires: LocalDate? get() = fields["expires"]?.let { parseDate(it) }
     fun daysLeft(today: LocalDate = LocalDate.now()): Long? = expires?.let { ChronoUnit.DAYS.between(today, it) }
     val isExpired get() = (daysLeft() ?: 1) < 0
@@ -151,7 +151,7 @@ fun buildCards(docs: List<Document>): List<Card> {
         val ft = j.optJSONObject("ft")
         val times = buildMap { ft?.keys()?.forEach { k -> put(k, ft.optLong(k)) } }
         Card(d, fields, j.optInt("remind", 90), sorted.mapIndexed { i, p ->
-            Page(p, labels?.optString(p.id)?.takeIf { it.isNotBlank() } ?: if (p.mimeType == "application/pdf") "PDF" else "Стр. ${i + 1}")
+            Page(p, labels?.optString(p.id)?.takeIf { it.isNotBlank() } ?: if (p.mimeType == "application/pdf") "PDF" else trf("Стр. {0}", i + 1))
         }, times)
     }
 }
@@ -171,19 +171,20 @@ fun mask(n: String): String {
 
 fun plural(n: Long, one: String, few: String, many: String): String {
     val m10 = n % 10; val m100 = n % 100
-    val w = when { m10 == 1L && m100 != 11L -> one; m10 in 2..4 && m100 !in 12..14 -> few; else -> many }
+    val w = if (!I18n.isRu) (if (n == 1L) one else many)   // en/de: один / много
+        else when { m10 == 1L && m100 != 11L -> one; m10 in 2..4 && m100 !in 12..14 -> few; else -> many }
     return "$n $w"
 }
 
 fun leftText(days: Long): String = when {
-    days < 0 -> "истёк"
-    days == 0L -> "истекает сегодня"
-    days < 60 -> "через " + plural(days, "день", "дня", "дней")
-    days < 730 -> "через " + plural(days / 30, "месяц", "месяца", "месяцев")
-    else -> "ещё " + plural(days / 365, "год", "года", "лет")
+    days < 0 -> tr("истёк")
+    days == 0L -> tr("истекает сегодня")
+    days < 60 -> tr("через ") + plural(days, tr("день"), tr("дня"), tr("дней"))
+    days < 730 -> tr("через ") + plural(days / 30, tr("месяц"), tr("месяца"), tr("месяцев"))
+    else -> tr("ещё ") + plural(days / 365, tr("год"), tr("года"), tr("лет"))
 }
 
-fun docsCount(n: Int, note: Boolean) = if (note) plural(n.toLong(), "заметка", "заметки", "заметок") else plural(n.toLong(), "документ", "документа", "документов")
+fun docsCount(n: Int, note: Boolean) = if (note) plural(n.toLong(), tr("заметка"), tr("заметки"), tr("заметок")) else plural(n.toLong(), tr("документ"), tr("документа"), tr("документов"))
 
 /** Ввод даты: цифры, точки ставятся сами (дд.мм.гггг). Стирание не мешаем. */
 fun dateMask(old: String, new: String): String {

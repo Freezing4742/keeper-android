@@ -53,14 +53,14 @@ object Bio {
         BiometricPrompt(act, ContextCompat.getMainExecutor(act), object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) {
                 val c = r.cryptoObject?.cipher
-                if (c == null) onErr("Отпечаток не подтверждён") else onOk(c)
+                if (c == null) onErr(tr("Отпечаток не подтверждён")) else onOk(c)
             }
             override fun onAuthenticationError(code: Int, msg: CharSequence) {
                 onErr(if (code == BiometricPrompt.ERROR_USER_CANCELED || code == BiometricPrompt.ERROR_NEGATIVE_BUTTON || code == BiometricPrompt.ERROR_CANCELED) null else msg.toString())
             }
         }).authenticate(
-            BiometricPrompt.PromptInfo.Builder().setTitle(title).setSubtitle("Приложите палец")
-                .setNegativeButtonText("Ввести пароль").setAllowedAuthenticators(BIOMETRIC_STRONG).build(),
+            BiometricPrompt.PromptInfo.Builder().setTitle(title).setSubtitle(tr("Приложите палец"))
+                .setNegativeButtonText(tr("Ввести пароль")).setAllowedAuthenticators(BIOMETRIC_STRONG).build(),
             BiometricPrompt.CryptoObject(cipher),
         )
     }
@@ -71,31 +71,31 @@ object Bio {
         val c = try {
             disable(act)
             Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key(true)) }
-        } catch (e: Exception) { masterCopy.fill(0); done("Не удалось включить отпечаток: ${e.message}"); return }
-        prompt(act, "Включить вход по отпечатку", c, { ok ->
+        } catch (e: Exception) { masterCopy.fill(0); done(trf("Не удалось включить отпечаток: {0}", e.message)); return }
+        prompt(act, tr("Включить вход по отпечатку"), c, { ok ->
             try {
                 val ct = ok.doFinal(masterCopy)
                 file(act).writeBytes(byteArrayOf(ok.iv.size.toByte()) + ok.iv + ct)
                 done(null)
-            } catch (e: Exception) { done("Не удалось сохранить ключ: ${e.message}") } finally { masterCopy.fill(0) }
-        }, { err -> masterCopy.fill(0); done(err ?: "Отменено") })
+            } catch (e: Exception) { done(trf("Не удалось сохранить ключ: {0}", e.message)) } finally { masterCopy.fill(0) }
+        }, { err -> masterCopy.fill(0); done(err ?: tr("Отменено")) })
     }
 
     /** Разблокировать: отпечаток → мастер-ключ. onKey получает копию ключа, вызывающий обязан её затереть. */
     fun unlock(act: FragmentActivity, onKey: (ByteArray) -> Unit, onErr: (String?) -> Unit) {
         val data = runCatching { file(act).readBytes() }.getOrNull()
-        if (data == null || data.isEmpty()) { onErr("Отпечаток не настроен"); return }
+        if (data == null || data.isEmpty()) { onErr(tr("Отпечаток не настроен")); return }
         val ivLen = data[0].toInt()
-        if (ivLen <= 0 || data.size <= 1 + ivLen) { disable(act); onErr("Сохранённый ключ повреждён — войдите паролем"); return }
+        if (ivLen <= 0 || data.size <= 1 + ivLen) { disable(act); onErr(tr("Сохранённый ключ повреждён — войдите паролем")); return }
         val c = try {
             Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(Cipher.DECRYPT_MODE, key(false) ?: throw KeyPermanentlyInvalidatedException(), GCMParameterSpec(128, data.copyOfRange(1, 1 + ivLen)))
             }
         } catch (e: KeyPermanentlyInvalidatedException) {
-            disable(act); onErr("В телефоне изменились отпечатки — войдите паролем и включите вход по отпечатку заново"); return
-        } catch (e: Exception) { onErr("Отпечаток недоступен: ${e.message}"); return }
-        prompt(act, "Хранитель", c, { ok ->
-            try { onKey(ok.doFinal(data, 1 + ivLen, data.size - 1 - ivLen)) } catch (e: Exception) { onErr("Не удалось открыть ключ") }
+            disable(act); onErr(tr("В телефоне изменились отпечатки — войдите паролем и включите вход по отпечатку заново")); return
+        } catch (e: Exception) { onErr(trf("Отпечаток недоступен: {0}", e.message)); return }
+        prompt(act, tr("Хранитель"), c, { ok ->
+            try { onKey(ok.doFinal(data, 1 + ivLen, data.size - 1 - ivLen)) } catch (e: Exception) { onErr(tr("Не удалось открыть ключ")) }
         }, onErr)
     }
 }

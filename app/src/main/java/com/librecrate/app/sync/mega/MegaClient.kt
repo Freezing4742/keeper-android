@@ -1,5 +1,8 @@
 package com.librecrate.app.sync.mega
 
+import com.librecrate.app.keeper.tr
+import com.librecrate.app.keeper.trf
+
 import com.librecrate.app.sync.mega.MegaCrypto.b64d
 import com.librecrate.app.sync.mega.MegaCrypto.b64e
 import org.json.JSONArray
@@ -59,12 +62,12 @@ class MegaClient(
             }
             2 -> {
                 val saltStr = pre.optString("s", "")
-                if (saltStr.isEmpty()) throw MegaException(MegaException.BAD_RESPONSE, "MEGA не прислал соль для входа")
+                if (saltStr.isEmpty()) throw MegaException(MegaException.BAD_RESPONSE, tr("MEGA не прислал соль для входа"))
                 val dk = MegaCrypto.pbkdf2Sha512(pw, b64d(saltStr), 100000, 32)
                 passKey = dk.copyOfRange(0, 16)
                 uh = b64e(dk.copyOfRange(16, 32))
             }
-            else -> throw MegaException(MegaException.UNSUPPORTED, "Версия аккаунта MEGA ($v) не поддерживается")
+            else -> throw MegaException(MegaException.UNSUPPORTED, trf("Версия аккаунта MEGA ({0}) не поддерживается", v))
         }
         val req = JSONObject().put("a", "us").put("user", em).put("uh", uh)
         val code = twoFactorCode?.trim()?.replace(" ", "")
@@ -77,22 +80,22 @@ class MegaClient(
         if (kStr.isEmpty() || privkStr.isEmpty() || csidStr.isEmpty()) {
             throw MegaException(
                 MegaException.UNSUPPORTED,
-                "MEGA не выдал полноценную сессию (аккаунт не подтверждён или не завершена настройка)",
+                tr("MEGA не выдал полноценную сессию (аккаунт не подтверждён или не завершена настройка)"),
             )
         }
         val encK = b64d(kStr)
-        if (encK.size != 16) throw MegaException(MegaException.BAD_RESPONSE, "Неожиданный формат ключа MEGA")
+        if (encK.size != 16) throw MegaException(MegaException.BAD_RESPONSE, tr("Неожиданный формат ключа MEGA"))
         val mk = MegaCrypto.ecbDecrypt(passKey, encK)
         val privkEnc = b64d(privkStr)
         if (privkEnc.isEmpty() || privkEnc.size % 16 != 0) {
-            throw MegaException(MegaException.BAD_RESPONSE, "Неожиданный формат ключа RSA MEGA")
+            throw MegaException(MegaException.BAD_RESPONSE, tr("Неожиданный формат ключа RSA MEGA"))
         }
         val newSid = try {
             MegaCrypto.decryptSid(MegaCrypto.ecbDecrypt(mk, privkEnc), b64d(csidStr))
         } catch (e: MegaException) {
             throw e
         } catch (e: Exception) {
-            throw MegaException(MegaException.KEY_FAILED, "Не удалось расшифровать сессию MEGA", e)
+            throw MegaException(MegaException.KEY_FAILED, tr("Не удалось расшифровать сессию MEGA"), e)
         }
         this.masterKey = mk
         this.email = em
@@ -160,7 +163,7 @@ class MegaClient(
                 .put("ms", 0).put("r", 0).put("e", 0).put("v", 2),
         )
         val pUrl = u.optString("p", "")
-        if (!pUrl.startsWith("http")) throw MegaException(MegaException.BAD_RESPONSE, "MEGA не дал адрес загрузки")
+        if (!pUrl.startsWith("http")) throw MegaException(MegaException.BAD_RESPONSE, tr("MEGA не дал адрес загрузки"))
         val url = httpsify(pUrl)
 
         val chunks = MegaCrypto.chunkSizes(data.size.toLong()).ifEmpty { listOf(0L to 0) }
@@ -171,7 +174,7 @@ class MegaClient(
             if (resp.isNotEmpty()) token = resp
         }
         val handle = completionHandle(
-            token ?: throw MegaException(MegaException.BAD_RESPONSE, "MEGA не вернул код завершения загрузки"),
+            token ?: throw MegaException(MegaException.BAD_RESPONSE, tr("MEGA не вернул код завершения загрузки")),
         )
 
         val n = JSONObject()
@@ -195,22 +198,22 @@ class MegaClient(
     /** Скачать и расшифровать файл, проверив MAC. */
     fun download(node: MegaNode): ByteArray {
         requireKey()
-        if (node.isFolder) throw MegaException(-2, "Нельзя скачать папку")
+        if (node.isFolder) throw MegaException(-2, tr("Нельзя скачать папку"))
         val nodeKey = b64d(node.key)
-        if (nodeKey.size != 32) throw MegaException(MegaException.KEY_FAILED, "У файла нет ключа расшифровки")
+        if (nodeKey.size != 32) throw MegaException(MegaException.KEY_FAILED, tr("У файла нет ключа расшифровки"))
         val g = apiObject(JSONObject().put("a", "g").put("g", 1).put("n", node.handle).put("ssl", 2))
         val e = g.optInt("e", 0)
         if (e < 0) throw MegaException.of(e)
         val size = g.optLong("s", -1)
         if (size == 0L) return ByteArray(0) // пустой файл: MAC не проверяется (как go-mega и megajs)
-        if (size < 0 || size > Int.MAX_VALUE - 64) throw MegaException(MegaException.BAD_RESPONSE, "Недопустимый размер файла")
+        if (size < 0 || size > Int.MAX_VALUE - 64) throw MegaException(MegaException.BAD_RESPONSE, tr("Недопустимый размер файла"))
         val gv = g.opt("g")
         if (gv !is String || !gv.startsWith("http")) {
-            throw MegaException(MegaException.BAD_RESPONSE, "MEGA не дал адрес скачивания (возможно, превышен лимит)")
+            throw MegaException(MegaException.BAD_RESPONSE, tr("MEGA не дал адрес скачивания (возможно, превышен лимит)"))
         }
         val cipherText = transfer("${httpsify(gv)}/0-${size - 1}", null)
         if (cipherText.size.toLong() != size) {
-            throw MegaException(MegaException.BAD_RESPONSE, "Скачан неполный файл: ${cipherText.size} из $size байт")
+            throw MegaException(MegaException.BAD_RESPONSE, trf("Скачан неполный файл: {0} из {1} байт", cipherText.size, size))
         }
         return MegaCrypto.decryptFile(nodeKey, cipherText)
     }
@@ -247,7 +250,7 @@ class MegaClient(
             JSONObject().put("a", "u").put("ssl", 2).put("s", size).put("ms", 0).put("r", 0).put("e", 0).put("v", 2),
         )
         val pUrl = u.optString("p", "")
-        if (!pUrl.startsWith("http")) throw MegaException(MegaException.BAD_RESPONSE, "MEGA не дал адрес загрузки")
+        if (!pUrl.startsWith("http")) throw MegaException(MegaException.BAD_RESPONSE, tr("MEGA не дал адрес загрузки"))
         val url = httpsify(pUrl)
         val mac = MegaCrypto.MacStream(key, nonce)
         var token: ByteArray? = null
@@ -261,7 +264,7 @@ class MegaClient(
                 if (resp.isNotEmpty()) token = resp
             }
         }
-        val handle = completionHandle(token ?: throw MegaException(MegaException.BAD_RESPONSE, "MEGA не вернул код завершения загрузки"))
+        val handle = completionHandle(token ?: throw MegaException(MegaException.BAD_RESPONSE, tr("MEGA не вернул код завершения загрузки")))
         val nodeKey = MegaCrypto.packFileKey(key, nonce, mac.finish())
         val n = JSONObject()
             .put("h", handle).put("t", 0)
@@ -285,17 +288,17 @@ class MegaClient(
     /** Скачать файл в [out] по диапазонам, расшифровывая и сверяя MAC по ходу. При ошибке [out] удаляется. */
     fun downloadToFile(node: MegaNode, out: java.io.File) {
         requireKey()
-        if (node.isFolder) throw MegaException(-2, "Нельзя скачать папку")
+        if (node.isFolder) throw MegaException(-2, tr("Нельзя скачать папку"))
         val nodeKey = b64d(node.key)
-        if (nodeKey.size != 32) throw MegaException(MegaException.KEY_FAILED, "У файла нет ключа расшифровки")
+        if (nodeKey.size != 32) throw MegaException(MegaException.KEY_FAILED, tr("У файла нет ключа расшифровки"))
         val g = apiObject(JSONObject().put("a", "g").put("g", 1).put("n", node.handle).put("ssl", 2))
         val e = g.optInt("e", 0)
         if (e < 0) throw MegaException.of(e)
         val size = g.optLong("s", -1)
-        if (size < 0) throw MegaException(MegaException.BAD_RESPONSE, "Недопустимый размер файла")
+        if (size < 0) throw MegaException(MegaException.BAD_RESPONSE, tr("Недопустимый размер файла"))
         if (size == 0L) { out.writeBytes(ByteArray(0)); return }
         val gv = g.opt("g")
-        if (gv !is String || !gv.startsWith("http")) throw MegaException(MegaException.BAD_RESPONSE, "MEGA не дал адрес скачивания (возможно, превышен лимит)")
+        if (gv !is String || !gv.startsWith("http")) throw MegaException(MegaException.BAD_RESPONSE, tr("MEGA не дал адрес скачивания (возможно, превышен лимит)"))
         val base = httpsify(gv)
         val key = MegaCrypto.fileAesKey(nodeKey)
         val nonce = nodeKey.copyOfRange(16, 24)
@@ -309,7 +312,7 @@ class MegaClient(
                     var len = 0L; var j = i
                     while (j < chunks.size && (j == i || len + chunks[j].second <= RANGE_MAX)) { len += chunks[j].second; j++ }
                     val ct = transfer("$base/$start-${start + len - 1}", null)
-                    if (ct.size.toLong() != len) throw MegaException(MegaException.BAD_RESPONSE, "Скачан неполный файл")
+                    if (ct.size.toLong() != len) throw MegaException(MegaException.BAD_RESPONSE, tr("Скачан неполный файл"))
                     val pt = MegaCrypto.ctrAt(key, nonce, start, ct)
                     var off = 0
                     for (k in i until j) { mac.addChunk(pt, off, chunks[k].second); off += chunks[k].second }
@@ -319,7 +322,7 @@ class MegaClient(
                 os.fd.sync()
             }
             if (!java.security.MessageDigest.isEqual(mac.finish(), nodeKey.copyOfRange(24, 32))) {
-                throw MegaException(MegaException.MAC_MISMATCH, "Файл из MEGA повреждён: контрольная сумма (MAC) не сошлась")
+                throw MegaException(MegaException.MAC_MISMATCH, tr("Файл из MEGA повреждён: контрольная сумма (MAC) не сошлась"))
             }
         } catch (t: Throwable) { out.delete(); throw t }
     }
@@ -350,7 +353,7 @@ class MegaClient(
     private fun fetchTree(): Tree {
         val mk = requireKey()
         val res = apiObject(JSONObject().put("a", "f").put("c", 1))
-        val arr = res.optJSONArray("f") ?: throw MegaException(MegaException.BAD_RESPONSE, "Нет списка файлов в ответе MEGA")
+        val arr = res.optJSONArray("f") ?: throw MegaException(MegaException.BAD_RESPONSE, tr("Нет списка файлов в ответе MEGA"))
         var root: String? = null
         var rubbish: String? = null
         val nodes = ArrayList<MegaNode>(arr.length())
@@ -360,7 +363,7 @@ class MegaClient(
             if (item.optInt("t", -1) == TYPE_RUBBISH) rubbish = item.optString("h")
             parseNode(item, mk)?.let { nodes += it }
         }
-        return Tree(root ?: throw MegaException(MegaException.BAD_RESPONSE, "В ответе MEGA нет корня облака"), nodes, rubbish)
+        return Tree(root ?: throw MegaException(MegaException.BAD_RESPONSE, tr("В ответе MEGA нет корня облака")), nodes, rubbish)
     }
 
     private fun createFolder(parent: String, name: String): MegaNode {
@@ -379,8 +382,8 @@ class MegaClient(
 
     private fun firstNode(res: JSONObject, mk: ByteArray): MegaNode {
         val item = res.optJSONArray("f")?.optJSONObject(0)
-            ?: throw MegaException(MegaException.BAD_RESPONSE, "MEGA не вернул созданный узел")
-        return parseNode(item, mk) ?: throw MegaException(MegaException.KEY_FAILED, "Не удалось расшифровать созданный узел")
+            ?: throw MegaException(MegaException.BAD_RESPONSE, tr("MEGA не вернул созданный узел"))
+        return parseNode(item, mk) ?: throw MegaException(MegaException.KEY_FAILED, tr("Не удалось расшифровать созданный узел"))
     }
 
     /**
@@ -419,11 +422,11 @@ class MegaClient(
     }
 
     private fun requireKey(): ByteArray =
-        masterKey?.takeIf { sid != null } ?: throw MegaException(MegaException.NOT_LOGGED_IN, "Вход в MEGA не выполнен")
+        masterKey?.takeIf { sid != null } ?: throw MegaException(MegaException.NOT_LOGGED_IN, tr("Вход в MEGA не выполнен"))
 
     private fun apiObject(cmd: JSONObject, loginContext: Boolean = false): JSONObject =
         api(cmd, loginContext) as? JSONObject
-            ?: throw MegaException(MegaException.BAD_RESPONSE, "Неожиданный ответ MEGA на команду ${cmd.optString("a")}")
+            ?: throw MegaException(MegaException.BAD_RESPONSE, trf("Неожиданный ответ MEGA на команду {0}", cmd.optString("a")))
 
     /**
      * Один запрос к /cs: тело [cmd], ответ — массив (берём элемент 0) или число-ошибка.
@@ -468,12 +471,12 @@ class MegaClient(
         val v = try {
             JSONTokener(text).nextValue()
         } catch (e: Exception) {
-            throw MegaException(MegaException.BAD_RESPONSE, "Непонятный ответ MEGA", e)
+            throw MegaException(MegaException.BAD_RESPONSE, tr("Непонятный ответ MEGA"), e)
         }
         return when (v) {
-            is JSONArray -> if (v.length() == 0) throw MegaException(MegaException.BAD_RESPONSE, "Пустой ответ MEGA") else v.get(0)
+            is JSONArray -> if (v.length() == 0) throw MegaException(MegaException.BAD_RESPONSE, tr("Пустой ответ MEGA")) else v.get(0)
             is Number -> v
-            else -> throw MegaException(MegaException.BAD_RESPONSE, "Непонятный ответ MEGA")
+            else -> throw MegaException(MegaException.BAD_RESPONSE, tr("Непонятный ответ MEGA"))
         }
     }
 
@@ -500,7 +503,7 @@ class MegaClient(
                 return http(url, body)
             } catch (e: MegaHttpException) {
                 if (e.status == 509) {
-                    throw MegaException(MegaException.BANDWIDTH, "Превышен лимит трафика MEGA, повторите позже", e)
+                    throw MegaException(MegaException.BANDWIDTH, tr("Превышен лимит трафика MEGA, повторите позже"), e)
                 }
                 last = e
             } catch (e: IOException) {
@@ -512,9 +515,9 @@ class MegaClient(
 
     private fun networkError(last: Exception?): MegaException = when (last) {
         is MegaException -> last
-        is MegaHttpException -> MegaException(MegaException.NETWORK, "Сервер MEGA ответил HTTP ${last.status}", last)
-        null -> MegaException(MegaException.NETWORK, "Нет связи с MEGA")
-        else -> MegaException(MegaException.NETWORK, "Нет связи с MEGA: ${last.message}", last)
+        is MegaHttpException -> MegaException(MegaException.NETWORK, trf("Сервер MEGA ответил HTTP {0}", last.status), last)
+        null -> MegaException(MegaException.NETWORK, tr("Нет связи с MEGA"))
+        else -> MegaException(MegaException.NETWORK, trf("Нет связи с MEGA: {0}", last.message), last)
     }
 
     private fun httpsify(u: String) = if (u.startsWith("http://")) "https://" + u.removePrefix("http://") else u
@@ -613,36 +616,36 @@ class MegaException(val code: Int, message: String, cause: Throwable? = null) : 
             MegaException(code, describe(code, loginContext))
 
         fun describe(code: Int, loginContext: Boolean = false): String = when (code) {
-            -1 -> "Внутренняя ошибка сервера MEGA"
-            -2 -> "Неверные параметры запроса к MEGA"
-            -3 -> "MEGA временно перегружен, повторите позже"
-            -4 -> "Слишком много запросов к MEGA, подождите немного"
-            -5 -> "Загрузка в MEGA не удалась, начните заново"
-            -6 -> "Слишком много адресов обращаются к загрузке MEGA"
-            -7 -> "Фрагмент загрузки вне допустимого диапазона"
-            -8 -> "Адрес загрузки MEGA устарел, начните заново"
-            -9 -> if (loginContext) "Неверный email или пароль MEGA" else "Не найдено в MEGA (файл, папка или пользователь)"
-            -10 -> "Недопустимое перемещение (циклическая ссылка)"
-            -11 -> "Нет доступа в MEGA"
-            -12 -> "Объект в MEGA уже существует"
-            -13 -> "Ресурс MEGA недоступен (не завершён)"
-            -14 -> "Ошибка расшифровки данных MEGA"
-            -15 -> "Сессия MEGA недействительна или истекла — войдите заново"
-            -16 -> "Учётная запись MEGA заблокирована"
-            -17 -> "Превышена квота MEGA"
-            -18 -> "Ресурс MEGA временно недоступен, повторите позже"
-            -19 -> "Слишком много подключений к MEGA"
-            -20 -> "Не удалось записать файл"
-            -21 -> "Не удалось прочитать файл"
-            -22 -> "Неверный ключ приложения MEGA"
-            -23 -> "Ошибка проверки SSL"
-            -24 -> "Недостаточно места в облаке MEGA"
-            -25 -> "Операция MEGA отменена (rolled back)"
-            -26 -> "Нужен код двухфакторной аутентификации (2FA) MEGA или введённый код неверен"
-            -27 -> "Действие доступно только владельцу бизнес-аккаунта MEGA"
-            -28 -> "Бизнес-аккаунт MEGA просрочен"
-            -29 -> "Облако MEGA переполнено: доступ ограничен до освобождения места"
-            else -> "Ошибка MEGA $code"
+            -1 -> tr("Внутренняя ошибка сервера MEGA")
+            -2 -> tr("Неверные параметры запроса к MEGA")
+            -3 -> tr("MEGA временно перегружен, повторите позже")
+            -4 -> tr("Слишком много запросов к MEGA, подождите немного")
+            -5 -> tr("Загрузка в MEGA не удалась, начните заново")
+            -6 -> tr("Слишком много адресов обращаются к загрузке MEGA")
+            -7 -> tr("Фрагмент загрузки вне допустимого диапазона")
+            -8 -> tr("Адрес загрузки MEGA устарел, начните заново")
+            -9 -> if (loginContext) tr("Неверный email или пароль MEGA") else tr("Не найдено в MEGA (файл, папка или пользователь)")
+            -10 -> tr("Недопустимое перемещение (циклическая ссылка)")
+            -11 -> tr("Нет доступа в MEGA")
+            -12 -> tr("Объект в MEGA уже существует")
+            -13 -> tr("Ресурс MEGA недоступен (не завершён)")
+            -14 -> tr("Ошибка расшифровки данных MEGA")
+            -15 -> tr("Сессия MEGA недействительна или истекла — войдите заново")
+            -16 -> tr("Учётная запись MEGA заблокирована")
+            -17 -> tr("Превышена квота MEGA")
+            -18 -> tr("Ресурс MEGA временно недоступен, повторите позже")
+            -19 -> tr("Слишком много подключений к MEGA")
+            -20 -> tr("Не удалось записать файл")
+            -21 -> tr("Не удалось прочитать файл")
+            -22 -> tr("Неверный ключ приложения MEGA")
+            -23 -> tr("Ошибка проверки SSL")
+            -24 -> tr("Недостаточно места в облаке MEGA")
+            -25 -> tr("Операция MEGA отменена (rolled back)")
+            -26 -> tr("Нужен код двухфакторной аутентификации (2FA) MEGA или введённый код неверен")
+            -27 -> tr("Действие доступно только владельцу бизнес-аккаунта MEGA")
+            -28 -> tr("Бизнес-аккаунт MEGA просрочен")
+            -29 -> tr("Облако MEGA переполнено: доступ ограничен до освобождения места")
+            else -> trf("Ошибка MEGA {0}", code)
         }
     }
 }
@@ -685,7 +688,7 @@ internal object MegaHttp {
                         hashcash = MegaCrypto.solveHashcash(challenge)
                         continue // тот же URL (тот же id) с решением в заголовке
                     }
-                    throw MegaHttpException(402, "MEGA требует hashcash, но не прислал вызов")
+                    throw MegaHttpException(402, tr("MEGA требует hashcash, но не прислал вызов"))
                 }
                 if (status !in 200..299) {
                     drain(conn.errorStream)

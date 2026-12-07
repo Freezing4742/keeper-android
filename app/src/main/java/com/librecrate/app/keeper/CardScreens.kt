@@ -55,15 +55,17 @@ fun CategoryScreen(nav: Navigator, catId: String) {
     val app = LocalContext.current.applicationContext as LibreCrateApplication
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    val snap by app.keeperStore.snapshot.collectAsState(initial = KeeperStore.Snapshot(emptyList(), emptyList()))
-    val pair = snap.categories.firstOrNull { it.second.id == catId }
+    val snap by app.keeperStore.snapshot.collectAsState(initial = null)
     var filter by remember { mutableStateOf(0) }
     var menu by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
-    if (pair == null) { LaunchedEffect(Unit) { if (nav.top == Route.Category(catId)) nav.back() }; Screen {}; return } // категорию удалили (например, на другом устройстве)
+    val s = snap ?: run { Screen {}; return } // снимок ещё грузится — ждём, не трогаем навигацию
+    val pair = s.categories.firstOrNull { it.second.id == catId }
+    // категория есть только когда снимок загружен и её в нём нет — тогда её удалили на другом устройстве
+    if (pair == null) { LaunchedEffect(Unit) { if (nav.top == Route.Category(catId)) nav.back() }; Screen {}; return }
     val (def, col) = pair
-    val all = snap.cards.filter { it.categoryId == catId }.sortedWith(compareBy({ it.isExpired }, { it.title.lowercase() }))
+    val all = s.cards.filter { it.categoryId == catId }.sortedWith(compareBy({ it.isExpired }, { it.title.lowercase() }))
     val expired = all.count { it.isExpired }
     val shown = when (filter) { 1 -> all.filter { !it.isExpired }; 2 -> all.filter { it.isExpired }; else -> all }
 
@@ -71,15 +73,15 @@ fun CategoryScreen(nav: Navigator, catId: String) {
         Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             TopBar(def.name, { nav.back() }) {
                 Box {
-                    SquareButton(Ic.more, "Настроить категорию", { menu = true })
+                    SquareButton(Ic.more, tr("Настроить категорию"), { menu = true })
                     DropdownMenu(menu, { menu = false }, Modifier.background(Color.White)) {
-                        DropdownMenuItem({ Text("Переименовать", style = txt(15, 700)) }, { menu = false; rename = true })
-                        DropdownMenuItem({ Text("Удалить категорию", style = txt(15, 700, Red)) }, { menu = false; delete = true })
+                        DropdownMenuItem({ Text(tr("Переименовать"), style = txt(15, 700)) }, { menu = false; rename = true })
+                        DropdownMenuItem({ Text(tr("Удалить категорию"), style = txt(15, 700, Red)) }, { menu = false; delete = true })
                     }
                 }
             }
             if (!def.note && expired > 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Все · ${all.size}", "Действуют", "Истёкшие · $expired").forEachIndexed { i, t ->
+                listOf(trf("Все · {0}", all.size), tr("Действуют"), trf("Истёкшие · {0}", expired)).forEachIndexed { i, t ->
                     val on = filter == i
                     Text(t, style = txt(13, if (on) 800 else 700, if (on) Color.White else Navy), modifier = Modifier.clip(RoundedCornerShape(14.dp))
                         .background(if (on) Navy else Color.White).then(if (on) Modifier else Modifier.border(1.dp, Line, RoundedCornerShape(14.dp)))
@@ -88,26 +90,26 @@ fun CategoryScreen(nav: Navigator, catId: String) {
             }
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 100.dp)) {
                 if (shown.isEmpty()) item {
-                    Text(if (def.note) "Заметок пока нет" else "Документов пока нет", style = txt(14, 700, Ink2), modifier = Modifier.padding(vertical = 20.dp))
+                    Text(if (def.note) tr("Заметок пока нет") else tr("Документов пока нет"), style = txt(14, 700, Ink2), modifier = Modifier.padding(vertical = 20.dp))
                 }
                 items(shown, key = { it.id }) { c -> CardRow(c, def) { nav.go(Route.CardView(c.id)) } }
                 item {
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = .6f)).border(1.dp, Line, RoundedCornerShape(18.dp)).padding(12.dp, 10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("ПОЛЯ ЭТОЙ КАТЕГОРИИ", style = txt(11, 800, Ink2))
-                        Text(def.fields.joinToString(" · ") { it.label } + if (def.defaultRemindDays > 0) " · напомнить за ${def.defaultRemindDays} дн." else "", style = txt(13, 600))
+                        Text(tr("ПОЛЯ ЭТОЙ КАТЕГОРИИ"), style = txt(11, 800, Ink2))
+                        Text(def.fields.joinToString(" · ") { it.label } + if (def.defaultRemindDays > 0) trf(" · напомнить за {0} дн.", def.defaultRemindDays) else "", style = txt(13, 600))
                     }
                 }
             }
         }
-        BigButton(if (def.note) "Новая заметка" else "Добавить документ", { nav.go(Route.Edit(null, catId)) },
+        BigButton(if (def.note) tr("Новая заметка") else tr("Добавить документ"), { nav.go(Route.Edit(null, catId)) },
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(20.dp).height(60.dp), icon = if (def.note) Ic.plus else Ic.camera, height = 60.dp)
     }
-    if (rename) NameDialog("Переименовать", def.name, "Сохранить", { rename = false }) { n -> rename = false; scope.launch { app.keeperStore.renameCategory(col, n) } }
-    if (delete) ConfirmDialog("Удалить категорию?", if (all.isEmpty()) "Категория «${def.name}» пустая." else "Сначала перенесите или удалите документы — в категории их ${all.size}.",
-        if (all.isEmpty()) "Удалить" else "Понятно", { delete = false }) {
+    if (rename) NameDialog(tr("Переименовать"), def.name, tr("Сохранить"), { rename = false }) { n -> rename = false; scope.launch { app.keeperStore.renameCategory(col, n) } }
+    if (delete) ConfirmDialog(tr("Удалить категорию?"), if (all.isEmpty()) trf("Категория «{0}» пустая.", def.name) else trf("Сначала перенесите или удалите документы — в категории их {0}.", all.size),
+        if (all.isEmpty()) tr("Удалить") else tr("Понятно"), { delete = false }) {
         delete = false
-        if (all.isEmpty()) scope.launch { if (app.keeperStore.deleteCategory(col, snap.cards)) nav.back() else Toast.makeText(ctx, "Не удалось удалить", Toast.LENGTH_SHORT).show() }
+        if (all.isEmpty()) scope.launch { if (app.keeperStore.deleteCategory(col, s.cards)) nav.back() else Toast.makeText(ctx, tr("Не удалось удалить"), Toast.LENGTH_SHORT).show() }
     }
 }
 
@@ -119,7 +121,7 @@ fun copySecret(ctx: Context, label: String, value: String) {
         putBoolean(if (Build.VERSION.SDK_INT >= 33) android.content.ClipDescription.EXTRA_IS_SENSITIVE else "android.content.extra.IS_SENSITIVE", true)
     }
     cm.setPrimaryClip(clip)
-    if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, "Скопировано · очистится через минуту", Toast.LENGTH_SHORT).show()
+    if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, tr("Скопировано · очистится через минуту"), Toast.LENGTH_SHORT).show()
     // через минуту убрать из буфера, если там всё ещё наш номер
     val stamp = SystemClock.elapsedRealtime()
     lastCopy = stamp
@@ -149,15 +151,15 @@ fun CardScreen(nav: Navigator, cardId: String) {
     Screen {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TopBar(card.title, { nav.back() }, sub = def.name) {
-                SquareButton(Ic.edit, "Изменить", { nav.go(Route.Edit(card.id, card.categoryId)) })
-                SquareButton(Ic.trash, "Удалить", { del = true }, tint = Red, border = Color(0xFFF2C9C9))
+                SquareButton(Ic.edit, tr("Изменить"), { nav.go(Route.Edit(card.id, card.categoryId)) })
+                SquareButton(Ic.trash, tr("Удалить"), { del = true }, tint = Red, border = Color(0xFFF2C9C9))
             }
             if (card.pages.isNotEmpty()) {
                 val first = card.pages.first()
                 Box(Modifier.fillMaxWidth().height(220.dp).shadow(14.dp, RoundedCornerShape(22.dp), spotColor = Blue).clip(RoundedCornerShape(22.dp))
-                    .clickable(onClickLabel = "Открыть на весь экран") { nav.go(Route.Viewer(card.id, 0)) }) {
+                    .clickable(onClickLabel = tr("Открыть на весь экран")) { nav.go(Route.Viewer(card.id, 0)) }) {
                     PageThumb(card.pages.firstOrNull { !it.isPdf }?.doc?.id ?: first.doc.id, def.style, if (first.isPdf) "note" else def.icon, Modifier.fillMaxSize(), 22.dp)
-                    Text("1 / ${card.pages.size} · увеличить ⤢", style = txt(12, 800, Color.White), modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
+                    Text(trf("1 / {0} · увеличить ⤢", card.pages.size), style = txt(12, 800, Color.White), modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
                         .clip(RoundedCornerShape(999.dp)).background(Color(0x990F1F47)).padding(horizontal = 10.dp, vertical = 5.dp))
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -167,8 +169,8 @@ fun CardScreen(nav: Navigator, cardId: String) {
                             .padding(horizontal = 14.dp, vertical = 14.dp))
                     }
                     Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .5f)).border(2.dp, Line2, RoundedCornerShape(14.dp))
-                        .clickable(onClickLabel = "Добавить страницу") { nav.go(Route.Edit(card.id, card.categoryId, "camera")) }, contentAlignment = Alignment.Center) {
-                        Icon(Ic.plus, "Добавить страницу", tint = Blue2, modifier = Modifier.size(20.dp))
+                        .clickable(onClickLabel = tr("Добавить страницу")) { nav.go(Route.Edit(card.id, card.categoryId, "camera")) }, contentAlignment = Alignment.Center) {
+                        Icon(Ic.plus, tr("Добавить страницу"), tint = Blue2, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -189,9 +191,9 @@ fun CardScreen(nav: Navigator, cardId: String) {
                                     if (d < 0) Color(0xFF3E4C66) else if (card.isExpiringSoon) Color(0xFF8A4300) else Green) }
                             }
                             if (f.key in setOf("number", "vin", "plate", "owner_lat") || f.kind == FieldKind.MULTILINE) Box(
-                                Modifier.size(48.dp).padding(5.dp).clip(RoundedCornerShape(10.dp)).background(Soft).clickable(onClickLabel = "Скопировать ${f.label}", role = androidx.compose.ui.semantics.Role.Button) { copySecret(ctx, f.label, v) },
+                                Modifier.size(48.dp).padding(5.dp).clip(RoundedCornerShape(10.dp)).background(Soft).clickable(onClickLabel = trf("Скопировать {0}", f.label), role = androidx.compose.ui.semantics.Role.Button) { copySecret(ctx, f.label, v) },
                                 contentAlignment = Alignment.Center,
-                            ) { Icon(Ic.copy, "Скопировать ${f.label}", tint = Blue2, modifier = Modifier.size(16.dp)) }
+                            ) { Icon(Ic.copy, trf("Скопировать {0}", f.label), tint = Blue2, modifier = Modifier.size(16.dp)) }
                         }
                         if (i < shown.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(Line.copy(alpha = .6f)))
                     }
@@ -199,15 +201,15 @@ fun CardScreen(nav: Navigator, cardId: String) {
             }
             if (card.expires != null) WhiteCard {
                 Row(Modifier.padding(16.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (card.remindDays > 0) "Предупреждение в приложении за ${card.remindDays} дн. до конца" else "Без предупреждения", style = txt(14, 700), modifier = Modifier.weight(1f))
+                    Text(if (card.remindDays > 0) trf("Предупреждение в приложении за {0} дн. до конца", card.remindDays) else tr("Без предупреждения"), style = txt(14, 700), modifier = Modifier.weight(1f))
                     Check(card.remindDays > 0)
                 }
             }
-            if (card.pages.isNotEmpty()) BigButton("Показать крупно", { nav.go(Route.Viewer(card.id, 0)) }, Modifier.fillMaxWidth())
-            else if (!def.note) GhostButton("Добавить фото или PDF", { nav.go(Route.Edit(card.id, card.categoryId, "camera")) }, Modifier.fillMaxWidth())
+            if (card.pages.isNotEmpty()) BigButton(tr("Показать крупно"), { nav.go(Route.Viewer(card.id, 0)) }, Modifier.fillMaxWidth())
+            else GhostButton(tr("Добавить фото или PDF"), { nav.go(Route.Edit(card.id, card.categoryId, "camera")) }, Modifier.fillMaxWidth())
         }
     }
-    if (del) ConfirmDialog("Удалить документ?", "«${card.title}» и все его страницы будут удалены на всех устройствах.", "Удалить", { del = false }) {
+    if (del) ConfirmDialog(tr("Удалить документ?"), trf("«{0}» и все его страницы будут удалены на всех устройствах.", card.title), tr("Удалить"), { del = false }) {
         del = false
         scope.launch { app.keeperStore.deleteCard(card); nav.back() }
     }

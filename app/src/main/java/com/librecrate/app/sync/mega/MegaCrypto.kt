@@ -1,5 +1,8 @@
 package com.librecrate.app.sync.mega
 
+import com.librecrate.app.keeper.tr
+import com.librecrate.app.keeper.trf
+
 import org.json.JSONObject
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets.UTF_8
@@ -42,7 +45,7 @@ internal object MegaCrypto {
         return try {
             Base64.getUrlDecoder().decode(sb.toString())
         } catch (e: IllegalArgumentException) {
-            throw MegaException(MegaException.BAD_RESPONSE, "Некорректная строка base64 в ответе MEGA", e)
+            throw MegaException(MegaException.BAD_RESPONSE, tr("Некорректная строка base64 в ответе MEGA"), e)
         }
     }
 
@@ -184,10 +187,10 @@ internal object MegaCrypto {
 
     /** MPI: 2 байта длины в битах, затем байты числа. Возвращает число и смещение следующего. */
     fun readMpi(b: ByteArray, off: Int): Pair<BigInteger, Int> {
-        if (off + 2 > b.size) throw MegaException(MegaException.KEY_FAILED, "Повреждённый ключ RSA")
+        if (off + 2 > b.size) throw MegaException(MegaException.KEY_FAILED, tr("Повреждённый ключ RSA"))
         val bits = ((b[off].toInt() and 0xff) shl 8) or (b[off + 1].toInt() and 0xff)
         val len = (bits + 7) ushr 3
-        if (off + 2 + len > b.size) throw MegaException(MegaException.KEY_FAILED, "Повреждённый ключ RSA")
+        if (off + 2 + len > b.size) throw MegaException(MegaException.KEY_FAILED, tr("Повреждённый ключ RSA"))
         return BigInteger(1, b.copyOfRange(off + 2, off + 2 + len)) to off + 2 + len
     }
 
@@ -198,10 +201,10 @@ internal object MegaCrypto {
         val (d, _) = readMpi(privk, o2)
         val (m, _) = readMpi(csid, 0)
         val n = p.multiply(q)
-        if (n.signum() == 0) throw MegaException(MegaException.KEY_FAILED, "Повреждённый ключ RSA")
+        if (n.signum() == 0) throw MegaException(MegaException.KEY_FAILED, tr("Повреждённый ключ RSA"))
         var r = m.modPow(d, n).toByteArray()
         if (r.size > 1 && r[0] == 0.toByte()) r = r.copyOfRange(1, r.size) // знаковый байт BigInteger
-        if (r.size < 43) throw MegaException(MegaException.KEY_FAILED, "Не удалось расшифровать сессию MEGA")
+        if (r.size < 43) throw MegaException(MegaException.KEY_FAILED, tr("Не удалось расшифровать сессию MEGA"))
         return b64e(r.copyOf(43))
     }
 
@@ -313,7 +316,7 @@ internal object MegaCrypto {
         if (verify) {
             val mac = fileMac(key, nonce, plain)
             if (!MessageDigest.isEqual(mac, nodeKey.copyOfRange(24, 32))) {
-                throw MegaException(MegaException.MAC_MISMATCH, "Файл из MEGA повреждён: контрольная сумма (MAC) не сошлась")
+                throw MegaException(MegaException.MAC_MISMATCH, tr("Файл из MEGA повреждён: контрольная сумма (MAC) не сошлась"))
             }
         }
         return plain
@@ -329,12 +332,12 @@ internal object MegaCrypto {
      */
     fun solveHashcash(challenge: String, timeoutMs: Long = 5 * 60_000L): String {
         val parts = challenge.trim().split(':')
-        if (parts.size != 4 || parts[0] != "1") throw MegaException(MegaException.HASHCASH, "Непонятный hashcash-вызов MEGA")
+        if (parts.size != 4 || parts[0] != "1") throw MegaException(MegaException.HASHCASH, tr("Непонятный hashcash-вызов MEGA"))
         val e = parts[1].toIntOrNull()
-        if (e == null || e !in 0..255) throw MegaException(MegaException.HASHCASH, "Непонятный hashcash-вызов MEGA")
+        if (e == null || e !in 0..255) throw MegaException(MegaException.HASHCASH, tr("Непонятный hashcash-вызов MEGA"))
         val token = parts[3]
         val tok = b64d(token)
-        if (tok.isEmpty() || tok.size > 48) throw MegaException(MegaException.HASHCASH, "Непонятный hashcash-вызов MEGA")
+        if (tok.isEmpty() || tok.size > 48) throw MegaException(MegaException.HASHCASH, tr("Непонятный hashcash-вызов MEGA"))
         val threshold = ((((e and 63) shl 1) + 1).toLong() shl ((e shr 6) * 7 + 3)) and 0xFFFFFFFFL
         val slots = 262144
         val buf = ByteArray(4 + slots * 48)
@@ -352,10 +355,10 @@ internal object MegaCrypto {
                 buf[j]++
                 if (buf[j] != 0.toByte()) break
                 j++
-                if (j == 4) throw MegaException(MegaException.HASHCASH, "hashcash MEGA не решён")
+                if (j == 4) throw MegaException(MegaException.HASHCASH, tr("hashcash MEGA не решён"))
             }
             if (++n % 64 == 0 && System.currentTimeMillis() > deadline) {
-                throw MegaException(MegaException.HASHCASH, "hashcash MEGA не решён за отведённое время")
+                throw MegaException(MegaException.HASHCASH, tr("hashcash MEGA не решён за отведённое время"))
             }
         }
     }

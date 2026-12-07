@@ -68,9 +68,9 @@ fun PageThumb(docId: String?, catStyle: CatStyle, iconKey: String, modifier: Mod
 fun ExpiryPill(card: Card) {
     val d = card.daysLeft() ?: return
     when {
-        d < 0 -> Pill("истёк", Color(0xFFEEF1F6), Color(0xFF3E4C66))
+        d < 0 -> Pill(tr("истёк"), Color(0xFFEEF1F6), Color(0xFF3E4C66))
         card.isExpiringSoon -> Pill(leftText(d), Color(0xFFFFF1DC), Color(0xFF8A4300))
-        else -> Pill("до ${card.expires!!.year}", Color(0xFFD7F3EC), Green)
+        else -> Pill(trf("до {0}", card.expires!!.year), Color(0xFFD7F3EC), Green)
     }
 }
 
@@ -91,7 +91,7 @@ fun CardRow(card: Card, cat: CategoryDef, onClick: () -> Unit) {
             val sub = listOfNotNull(
                 card.maskedNumber?.let { "№ $it" },
                 if (cat.note) card.fields["text"]?.lineSequence()?.firstOrNull()?.take(60) else null,
-                card.pages.size.takeIf { it > 0 }?.let { plural(it.toLong(), "страница", "страницы", "страниц") },
+                card.pages.size.takeIf { it > 0 }?.let { plural(it.toLong(), tr("страница"), tr("страницы"), tr("страниц")) },
             ).joinToString(" · ")
             if (sub.isNotEmpty()) Text(sub, style = txt(12, 700, Ink2), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -105,9 +105,9 @@ fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () ->
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = Color.White,
         title = { Text(title, style = head(18)) },
-        text = { KField("", v, { v = it.take(40) }, Modifier.fillMaxWidth(), placeholder = "Название") },
+        text = { KField("", v, { v = it.take(40) }, Modifier.fillMaxWidth(), placeholder = tr("Название")) },
         confirmButton = { TextButton(onClick = { if (v.isNotBlank()) onOk(v.trim()) }) { Text(confirm, style = txt(15, 800, Blue2)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена", style = txt(15, 700, Ink2)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Отмена"), style = txt(15, 700, Ink2)) } },
     )
 }
 
@@ -116,13 +116,13 @@ fun ConfirmDialog(title: String, text: String, confirm: String, onDismiss: () ->
     onDismissRequest = onDismiss, containerColor = Color.White,
     title = { Text(title, style = head(18)) }, text = { Text(text, style = txt(14, 600, Ink2)) },
     confirmButton = { TextButton(onClick = onOk) { Text(confirm, style = txt(15, 800, Red)) } },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена", style = txt(15, 700, Ink2)) } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Отмена"), style = txt(15, 700, Ink2)) } },
 )
 
 @Composable
 fun TopBar(title: String, onBack: () -> Unit, sub: String? = null, actions: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        SquareButton(Ic.back, "Назад", onBack)
+        SquareButton(Ic.back, tr("Назад"), onBack)
         Column(Modifier.weight(1f)) {
             if (sub != null) Text(sub.uppercase(), style = txt(11, 800, Blue2))
             Text(title, style = head(if (title.length > 16) 18 else 21), maxLines = 1, overflow = TextOverflow.Ellipsis)

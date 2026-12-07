@@ -88,9 +88,9 @@ fun KField(
                 )
             }
             if (password) Box(
-                Modifier.size(48.dp).padding(4.dp).clip(RoundedCornerShape(12.dp)).background(Soft).clickable(onClickLabel = if (show) "Скрыть пароль" else "Показать пароль", role = androidx.compose.ui.semantics.Role.Button) { show = !show },
+                Modifier.size(48.dp).padding(4.dp).clip(RoundedCornerShape(12.dp)).background(Soft).clickable(onClickLabel = if (show) tr("Скрыть пароль") else tr("Показать пароль"), role = androidx.compose.ui.semantics.Role.Button) { show = !show },
                 contentAlignment = Alignment.Center,
-            ) { Icon(Ic.eye, if (show) "Скрыть пароль" else "Показать пароль", tint = if (show) Blue else Blue2, modifier = Modifier.size(20.dp)) }
+            ) { Icon(Ic.eye, if (show) tr("Скрыть пароль") else tr("Показать пароль"), tint = if (show) Blue else Blue2, modifier = Modifier.size(20.dp)) }
         }
     }
 }
@@ -115,7 +115,7 @@ fun LockScreen(onOpen: () -> Unit) {
         busy = true
         scope.launch {
             app.encryptionManager.setSessionKey(key); key.fill(0)
-            if (app.openVault()) onOpen() else { app.lockSession(); err = "Ключ не подошёл — войдите паролем" }
+            if (app.openVault()) onOpen() else { app.lockSession(); err = tr("Ключ не подошёл — войдите паролем") }
             busy = false
         }
     }
@@ -128,7 +128,7 @@ fun LockScreen(onOpen: () -> Unit) {
         busy = true; err = null
         scope.launch {
             val ok = withContext(Dispatchers.Default) { runCatching { app.encryptionManager.verifyPassword(pw) }.getOrDefault(false) }
-            if (ok && app.openVault()) { pw = ""; onOpen() } else err = if (ok) "Не удалось открыть базу" else "Неверный пароль"
+            if (ok && app.openVault()) { pw = ""; onOpen() } else err = if (ok) tr("Не удалось открыть базу") else tr("Неверный пароль")
             busy = false
         }
     }
@@ -142,23 +142,23 @@ fun LockScreen(onOpen: () -> Unit) {
             Spacer(Modifier.height(20.dp))
             Logo()
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Хранитель", style = head(26))
-                Text("Документы зашифрованы на этом телефоне", style = txt(14, 600, Ink2), textAlign = TextAlign.Center)
+                Text(tr("Хранитель"), style = head(26))
+                Text(tr("Документы зашифрованы на этом телефоне"), style = txt(14, 600, Ink2), textAlign = TextAlign.Center)
             }
             if (bio) Column(
                 Modifier.padding(top = 18.dp).size(150.dp).shadow(16.dp, CircleShape, spotColor = Blue2).clip(CircleShape).background(Color.White)
-                    .border(1.dp, Line, CircleShape).clickable(onClickLabel = "Войти по отпечатку пальца") { bioPrompt() },
+                    .border(1.dp, Line, CircleShape).clickable(onClickLabel = tr("Войти по отпечатку пальца")) { bioPrompt() },
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
                 Icon(Ic.finger, null, tint = Blue, modifier = Modifier.size(64.dp))
-                Text("Отпечаток", style = txt(12, 800, Blue2))
+                Text(tr("Отпечаток"), style = txt(12, 800, Blue2))
             }
             Spacer(Modifier.height(24.dp))
-            KField(if (bio) "Или пароль хранилища" else "Пароль хранилища", pw, { pw = it; err = null }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::byPassword)
+            KField(if (bio) tr("Или пароль хранилища") else tr("Пароль хранилища"), pw, { pw = it; err = null }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::byPassword)
             ErrorText(err)
             if (busy) CircularProgressIndicator(color = Blue)
-            else BigButton("Открыть", ::byPassword, Modifier.fillMaxWidth(), enabled = pw.isNotEmpty())
-            Text("AES-256 · ключ из пароля (Argon2id) · без пароля или отпечатка не прочитать даже с разблокированного телефона",
+            else BigButton(tr("Открыть"), ::byPassword, Modifier.fillMaxWidth(), enabled = pw.isNotEmpty())
+            Text(tr("AES-256 · ключ из пароля (Argon2id) · без пароля или отпечатка не прочитать даже с разблокированного телефона"),
                 style = txt(12, 600, Ink2), textAlign = TextAlign.Center)
         }
     }
@@ -187,9 +187,9 @@ fun SetupScreen(onDone: () -> Unit) {
     }
     fun create() {
         err = when {
-            pw.length < 8 -> "Пароль — не короче 8 символов"
-            !restore && pw != pw2 -> "Пароли не совпадают"
-            restore && (email.isBlank() || megaPw.isEmpty()) -> "Введите почту и пароль MEGA"
+            pw.length < 8 -> tr("Пароль — не короче 8 символов")
+            !restore && pw != pw2 -> tr("Пароли не совпадают")
+            restore && (email.isBlank() || megaPw.isEmpty()) -> tr("Введите почту и пароль MEGA")
             else -> null
         }
         if (err != null) return
@@ -202,7 +202,7 @@ fun SetupScreen(onDone: () -> Unit) {
                 if (e != null) { err = e; busy = false; return@launch }
             } else {
                 val ok = withContext(Dispatchers.Default) { app.encryptionManager.initializeWithPassword(pw) }
-                if (!ok || !app.openVault()) { err = "Не удалось создать хранилище"; busy = false; return@launch }
+                if (!ok || !app.openVault()) { err = tr("Не удалось создать хранилище"); busy = false; return@launch }
             }
             pw = ""; pw2 = ""; megaPw = ""
             busy = false
@@ -216,9 +216,9 @@ fun SetupScreen(onDone: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Logo()
-            Text("Хранитель", style = head(26))
+            Text(tr("Хранитель"), style = head(26))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(false to "Новое хранилище", true to "Из MEGA").forEach { (v, t) ->
+                listOf(false to tr("Новое хранилище"), true to tr("Из MEGA")).forEach { (v, t) ->
                     val on = restore == v
                     Box(
                         Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp))
@@ -231,29 +231,29 @@ fun SetupScreen(onDone: () -> Unit) {
             WhiteCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (restore) {
-                        Text("Копия хранителя из папки /${KeeperSync.FOLDER} в MEGA", style = txt(13, 700, Ink2))
-                        KField("Почта MEGA", email, { email = it }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Email)
-                        KField("Пароль MEGA", megaPw, { megaPw = it }, Modifier.fillMaxWidth(), password = true)
-                        KField("Код 2FA (если включён)", code, { code = it.filter(Char::isDigit).take(6) }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Number)
-                        KField("Пароль хранителя", pw, { pw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::create)
+                        Text(trf("Копия хранителя из папки /{0} в MEGA", KeeperSync.FOLDER), style = txt(13, 700, Ink2))
+                        KField(tr("Почта MEGA"), email, { email = it }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Email)
+                        KField(tr("Пароль MEGA"), megaPw, { megaPw = it }, Modifier.fillMaxWidth(), password = true)
+                        KField(tr("Код 2FA (если включён)"), code, { code = it.filter(Char::isDigit).take(6) }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Number)
+                        KField(tr("Пароль хранителя"), pw, { pw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::create)
                     } else {
-                        Text("Пароль шифрует все документы. Восстановить его нельзя — запишите в надёжном месте.", style = txt(13, 700, Ink2))
-                        KField("Пароль хранителя", pw, { pw = it }, Modifier.fillMaxWidth(), password = true)
+                        Text(tr("Пароль шифрует все документы. Восстановить его нельзя — запишите в надёжном месте."), style = txt(13, 700, Ink2))
+                        KField(tr("Пароль хранителя"), pw, { pw = it }, Modifier.fillMaxWidth(), password = true)
                         PasswordStrength(pw)
-                        KField("Повторите пароль", pw2, { pw2 = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::create)
+                        KField(tr("Повторите пароль"), pw2, { pw2 = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::create)
                     }
                     if (Bio.available(ctx)) Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = useBio, role = androidx.compose.ui.semantics.Role.Checkbox) { useBio = it }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("Входить по отпечатку", style = txt(14, 700))
+                        Text(tr("Входить по отпечатку"), style = txt(14, 700))
                         Check(useBio)
                     }
                 }
             }
             ErrorText(err)
             if (busy) CircularProgressIndicator(color = Blue)
-            else BigButton(if (restore) "Восстановить" else "Создать хранилище", ::create, Modifier.fillMaxWidth())
+            else BigButton(if (restore) tr("Восстановить") else tr("Создать хранилище"), ::create, Modifier.fillMaxWidth())
         }
     }
 }
@@ -278,15 +278,15 @@ fun PasswordStrength(p: String) {
     if (p.isEmpty()) return
     val sc = passwordScore(p)
     val (text, color) = when (sc) {
-        0, 1 -> "слабый — лучше от 12 символов" to Red
-        2 -> "средний" to Color(0xFFC45A00)
-        3 -> "хороший" to Green
-        else -> "надёжный" to Green
+        0, 1 -> tr("слабый — лучше от 12 символов") to Red
+        2 -> tr("средний") to Color(0xFFC45A00)
+        3 -> tr("хороший") to Green
+        else -> tr("надёжный") to Green
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             repeat(4) { i -> Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(99.dp)).background(if (i < sc.coerceAtLeast(1)) color else Line)) }
         }
-        Text("Пароль: $text", style = txt(12, 700, color))
+        Text(trf("Пароль: {0}", text), style = txt(12, 700, color))
     }
 }

@@ -133,25 +133,25 @@ class KeeperSync(
      * чужих копий, затем меняем пароль здесь (oldLocal — текущий пароль этого телефона) и запоминаем для синхронизации.
      */
     suspend fun adoptCloudPassword(oldLocal: String, newPassword: String): String? = withContext(Dispatchers.IO) {
-        val sec = secrets() ?: return@withContext "MEGA не подключена"
-        if (!keys.checkPassword(oldLocal)) return@withContext "Неверный текущий пароль этого телефона"
+        val sec = secrets() ?: return@withContext tr("MEGA не подключена")
+        if (!keys.checkPassword(oldLocal)) return@withContext tr("Неверный текущий пароль этого телефона")
         try {
-            val client = client(sec) ?: return@withContext "MEGA не подключена"
+            val client = client(sec) ?: return@withContext tr("MEGA не подключена")
             val folder = client.openFolder(FOLDER)
-            val other = copies(folder).firstOrNull { it.name != myName } ?: return@withContext "В MEGA нет копий других устройств"
+            val other = copies(folder).firstOrNull { it.name != myName } ?: return@withContext tr("В MEGA нет копий других устройств")
             val tmp = File(Media.tmpDir(ctx), "probe-${UUID.randomUUID()}.lcv")
             try {
                 client.downloadToFile(other, tmp)
                 when (val r = store.exclusive { vault.mergeBackupFile(tmp, newPassword) }) {
                     is VaultRepository.MergeOutcome.Ok -> {}
-                    VaultRepository.MergeOutcome.WrongPassword -> return@withContext "Этот пароль не подходит и к копии в облаке"
-                    is VaultRepository.MergeOutcome.Failed -> return@withContext "Не удалось открыть копию: ${r.reason}"
+                    VaultRepository.MergeOutcome.WrongPassword -> return@withContext tr("Этот пароль не подходит и к копии в облаке")
+                    is VaultRepository.MergeOutcome.Failed -> return@withContext trf("Не удалось открыть копию: {0}", r.reason)
                 }
             } finally { Media.wipeFile(tmp) }
-            if (!keys.changePassword(oldLocal, newPassword)) return@withContext "Не удалось сменить пароль на этом телефоне"
+            if (!keys.changePassword(oldLocal, newPassword)) return@withContext tr("Не удалось сменить пароль на этом телефоне")
             updateVaultPassword(newPassword)
             null
-        } catch (e: MegaException) { e.message ?: "Ошибка MEGA" }
+        } catch (e: MegaException) { e.message ?: tr("Ошибка MEGA") }
     }
 
     /**
@@ -164,13 +164,13 @@ class KeeperSync(
             val s = client.login(email.trim(), password, twoFa?.trim()?.takeIf { it.isNotEmpty() })
             val folder = client.openFolder(FOLDER)
             val all = copies(folder).sortedByDescending { it.mtime }
-            val first = all.firstOrNull() ?: return@withContext "В MEGA нет копии хранителя (папка /$FOLDER пуста)"
+            val first = all.firstOrNull() ?: return@withContext trf("В MEGA нет копии хранителя (папка /{0} пуста)", FOLDER)
             val tmp = File(Media.tmpDir(ctx), "restore-${UUID.randomUUID()}.lcv")
             try {
                 client.downloadToFile(first, tmp)
-                if (!backup.restoreBackupFile(tmp, vaultPassword)) return@withContext "Не удалось открыть копию — проверьте пароль хранителя"
+                if (!backup.restoreBackupFile(tmp, vaultPassword)) return@withContext tr("Не удалось открыть копию — проверьте пароль хранителя")
             } finally { Media.wipeFile(tmp) }
-            if (!onRestored()) return@withContext "Копия восстановлена, но пароль не подошёл"
+            if (!onRestored()) return@withContext tr("Копия восстановлена, но пароль не подошёл")
             saveSecrets(Secrets(s.toJson(), vaultPassword))
             p.edit().putBoolean("connected", true).putString("email", email.trim()).putString("seen", JSONObject().put(first.name, first.handle).toString())
                 .putLong("syncedGen", -1).apply()
@@ -178,10 +178,10 @@ class KeeperSync(
             null
         } catch (e: MegaException) {
             runCatching { client.logout() }
-            e.message ?: "Ошибка MEGA"
+            e.message ?: tr("Ошибка MEGA")
         } catch (e: Exception) {
             runCatching { client.logout() }
-            "Ошибка: ${e.javaClass.simpleName}"
+            trf("Ошибка: {0}", e.javaClass.simpleName)
         }
     }
 
@@ -197,8 +197,8 @@ class KeeperSync(
 
     /** Возвращает текст ошибки или null. manual = нажата кнопка (игнорирует «только Wi-Fi»). */
     suspend fun syncNow(manual: Boolean = false): String? = mutex.withLock {
-        if (!state.value.connected) return@withLock "MEGA не подключена"
-        if (!vault.isOpen()) return@withLock "Хранилище заблокировано"
+        if (!state.value.connected) return@withLock tr("MEGA не подключена")
+        if (!vault.isOpen()) return@withLock tr("Хранилище заблокировано")
         if (!manual && !canRunNow()) return@withLock null
         _state.value = _state.value.copy(busy = true)
         var err: String? = null
@@ -207,13 +207,13 @@ class KeeperSync(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: MegaException) {
-            err = e.message ?: "Ошибка MEGA"
+            err = e.message ?: tr("Ошибка MEGA")
         } catch (e: SyncProblem) {
             err = e.message
         } catch (e: OutOfMemoryError) {
-            err = "Не хватило памяти для копии — освободите память телефона"
+            err = tr("Не хватило памяти для копии — освободите память телефона")
         } catch (e: Exception) {
-            err = "Ошибка синхронизации: ${e.javaClass.simpleName}"
+            err = trf("Ошибка синхронизации: {0}", e.javaClass.simpleName)
         } finally {
             p.edit().apply { if (err == null) { putLong("lastAt", System.currentTimeMillis()); remove("lastError") } else putString("lastError", err) }.apply()
             _state.value = loadState()
@@ -226,8 +226,8 @@ class KeeperSync(
     private fun copies(f: MegaClient.Folder) = f.children.filter { !it.isFolder && (it.name == LEGACY_NAME || (it.name.startsWith(COPY_PREFIX) && it.name.endsWith(COPY_EXT))) }
 
     private suspend fun doSync() {
-        val sec = secrets() ?: throw SyncProblem("Нет данных входа в MEGA — подключите заново")
-        val client = client(sec) ?: throw SyncProblem("MEGA не подключена")
+        val sec = secrets() ?: throw SyncProblem(tr("Нет данных входа в MEGA — подключите заново"))
+        val client = client(sec) ?: throw SyncProblem(tr("MEGA не подключена"))
         val folder = client.openFolder(FOLDER)
         val seen = runCatching { JSONObject(p.getString("seen", "{}")!!) }.getOrDefault(JSONObject())
 
@@ -241,9 +241,9 @@ class KeeperSync(
                     is VaultRepository.MergeOutcome.Ok -> if (r.stats.documentsAdded + r.stats.documentsUpdated > 0u || r.stats.collectionsAdded > 0u) changedHere = true
                     VaultRepository.MergeOutcome.WrongPassword -> {
                         p.edit().putBoolean("needsCloudPassword", true).apply()
-                        throw SyncProblem("Копия другого устройства под другим паролем — на нём сменили пароль хранителя. Введите новый пароль в разделе синхронизации")
+                        throw SyncProblem(tr("Копия другого устройства под другим паролем — на нём сменили пароль хранителя. Введите новый пароль в разделе синхронизации"))
                     }
-                    is VaultRepository.MergeOutcome.Failed -> throw SyncProblem("Не удалось слить копию устройства (${r.reason})")
+                    is VaultRepository.MergeOutcome.Failed -> throw SyncProblem(trf("Не удалось слить копию устройства ({0})", r.reason))
                 }
             } finally { Media.wipeFile(tmp) }
             seen.put(n.name, n.handle)
@@ -264,7 +264,7 @@ class KeeperSync(
             try {
                 val gen = store.exclusive {
                     val g = store.generation()
-                    vault.exportBackupFile(tmp, sec.vaultPw) ?: throw SyncProblem("Не удалось подготовить копию")
+                    vault.exportBackupFile(tmp, sec.vaultPw) ?: throw SyncProblem(tr("Не удалось подготовить копию"))
                     g
                 }
                 client.uploadFile(folder, myName, tmp, mine)
@@ -320,7 +320,7 @@ class KeeperSync(
     }
 
     private fun saveSecrets(sec: Secrets) {
-        val k = secretKey() ?: throw IllegalStateException("хранилище заблокировано")
+        val k = secretKey() ?: throw IllegalStateException(tr("хранилище заблокировано"))
         try {
             val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
             val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, SecretKeySpec(k, "AES"), GCMParameterSpec(128, iv)) }

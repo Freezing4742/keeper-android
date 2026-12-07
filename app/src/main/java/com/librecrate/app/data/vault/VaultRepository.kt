@@ -1,4 +1,7 @@
 package com.librecrate.app.data.vault
+
+import com.librecrate.app.keeper.tr
+import com.librecrate.app.keeper.trf
 import android.content.Context
 import com.librecrate.app.data.model.Collection
 import com.librecrate.app.util.ErrorLogger
@@ -343,7 +346,7 @@ class VaultRepository(private val context: Context) {
 
     /** keeper: слить копию из файла; различает «не тот пароль» и прочие сбои. */
     suspend fun mergeBackupFile(f: java.io.File, password: String): MergeOutcome = withContext(Dispatchers.IO) {
-        val h = handle ?: return@withContext MergeOutcome.Failed("хранилище заблокировано")
+        val h = handle ?: return@withContext MergeOutcome.Failed(tr("хранилище заблокировано"))
         try {
             val st = h.mergeBackupFile(context.filesDir.absolutePath, f.absolutePath, password)
             refreshAll(); MergeOutcome.Ok(st)

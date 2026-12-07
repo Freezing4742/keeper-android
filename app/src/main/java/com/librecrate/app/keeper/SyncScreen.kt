@@ -46,19 +46,19 @@ import java.util.Date
 import java.util.Locale
 
 fun bytesText(b: Long): String = when {
-    b >= 1L shl 30 -> "%.1f ГБ".format(b / (1024.0 * 1024 * 1024)).replace('.', ',')
-    b >= 1L shl 20 -> "${b / (1024 * 1024)} МБ"
-    b >= 1024 -> "${b / 1024} КБ"
-    else -> "$b Б"
+    b >= 1L shl 30 -> tr("%.1f ГБ").format(b / (1024.0 * 1024 * 1024)).replace('.', ',')
+    b >= 1L shl 20 -> trf("{0} МБ", b / (1024 * 1024))
+    b >= 1024 -> trf("{0} КБ", b / 1024)
+    else -> trf("{0} Б", b)
 }
 
 private fun agoText(at: Long): String {
-    if (at <= 0) return "ещё не было"
+    if (at <= 0) return tr("ещё не было")
     val min = (System.currentTimeMillis() - at) / 60_000
     return when {
-        min < 1 -> "только что"
-        min < 60 -> "$min мин назад"
-        min < 24 * 60 -> "сегодня в " + SimpleDateFormat("HH:mm", Locale("ru")).format(Date(at))
+        min < 1 -> tr("только что")
+        min < 60 -> trf("{0} мин назад", min)
+        min < 24 * 60 -> tr("сегодня в ") + SimpleDateFormat("HH:mm", Locale("ru")).format(Date(at))
         else -> SimpleDateFormat("d MMM, HH:mm", Locale("ru")).format(Date(at))
     }
 }
@@ -76,37 +76,37 @@ fun SyncScreen(nav: Navigator) {
 
     Screen {
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            TopBar("Синхронизация", { nav.back() })
+            TopBar(tr("Синхронизация"), { nav.back() })
             if (!st.connected) {
                 var email by remember { mutableStateOf("") }
                 var pw by remember { mutableStateOf("") }
                 var code by remember { mutableStateOf("") }
                 var vpw by remember { mutableStateOf("") }
                 fun connect() {
-                    if (email.isBlank() || pw.isEmpty() || vpw.isEmpty()) { err = "Заполните почту, пароль MEGA и пароль хранителя"; return }
+                    if (email.isBlank() || pw.isEmpty() || vpw.isEmpty()) { err = tr("Заполните почту, пароль MEGA и пароль хранителя"); return }
                     busy = true; err = null
                     scope.launch {
                         val ok = withContext(Dispatchers.Default) { app.encryptionManager.checkPassword(vpw) }
-                        if (!ok) { err = "Неверный пароль хранителя"; busy = false; return@launch }
+                        if (!ok) { err = tr("Неверный пароль хранителя"); busy = false; return@launch }
                         err = try { app.keeperSync.connect(email, pw, code, vpw); app.keeperSync.syncNow(manual = true) }
-                        catch (e: MegaException) { e.message ?: "Ошибка MEGA" } catch (e: Exception) { "Ошибка: ${e.javaClass.simpleName}" }
+                        catch (e: MegaException) { e.message ?: tr("Ошибка MEGA") } catch (e: Exception) { trf("Ошибка: {0}", e.javaClass.simpleName) }
                         pw = ""; vpw = ""; busy = false
                     }
                 }
-                Banner("Документы уходят в MEGA зашифрованным файлом (у каждого устройства свой). Без пароля хранителя его не открыть — ни MEGA, ни кому-либо ещё.")
+                Banner(tr("Документы уходят в MEGA зашифрованным файлом (у каждого устройства свой). Без пароля хранителя его не открыть — ни MEGA, ни кому-либо ещё."))
                 WhiteCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Аккаунт MEGA", style = head(16))
-                        KField("Почта", email, { email = it }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Email)
-                        KField("Пароль MEGA", pw, { pw = it }, Modifier.fillMaxWidth(), password = true)
-                        KField("Код 2FA (если включён)", code, { code = it.filter(Char::isDigit).take(6) }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Number)
-                        KField("Пароль хранителя", vpw, { vpw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::connect)
-                        Text("На всех устройствах вводите один и тот же аккаунт MEGA и пароль хранителя — тогда они синхронизируются между собой.", style = txt(12, 600, Ink2))
+                        Text(tr("Аккаунт MEGA"), style = head(16))
+                        KField(tr("Почта"), email, { email = it }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Email)
+                        KField(tr("Пароль MEGA"), pw, { pw = it }, Modifier.fillMaxWidth(), password = true)
+                        KField(tr("Код 2FA (если включён)"), code, { code = it.filter(Char::isDigit).take(6) }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Number)
+                        KField(tr("Пароль хранителя"), vpw, { vpw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::connect)
+                        Text(tr("На всех устройствах вводите один и тот же аккаунт MEGA и пароль хранителя — тогда они синхронизируются между собой."), style = txt(12, 600, Ink2))
                     }
                 }
                 ErrorText(err)
                 if (busy) CircularProgressIndicator(color = Blue, modifier = Modifier.align(Alignment.CenterHorizontally))
-                else BigButton("Подключить MEGA", ::connect, Modifier.fillMaxWidth(), icon = Ic.cloud)
+                else BigButton(tr("Подключить MEGA"), ::connect, Modifier.fillMaxWidth(), icon = Ic.cloud)
                 return@Column
             }
 
@@ -120,15 +120,15 @@ fun SyncScreen(nav: Navigator) {
                             Text("MEGA", style = head(16))
                             Text(st.email, style = txt(13, 700, Ink2), maxLines = 1)
                         }
-                        if (st.lastError == null) Pill("подключено", Color(0xFFD7F3EC), Green) else Pill("ошибка", Color(0xFFFFECEC), Red)
+                        if (st.lastError == null) Pill(tr("подключено"), Color(0xFFD7F3EC), Green) else Pill(tr("ошибка"), Color(0xFFFFECEC), Red)
                     }
                     if (st.total > 0) {
                         Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp)).background(Soft)) {
                             Box(Modifier.fillMaxHeight().fillMaxWidth((st.used.toFloat() / st.total).coerceIn(0.01f, 1f)).clip(RoundedCornerShape(99.dp)).background(BlueBrush))
                         }
-                        Text("Занято ${bytesText(st.used)} из ${bytesText(st.total)} · хранитель ${bytesText(st.vaultBytes)}", style = txt(12, 700, Ink2))
+                        Text(trf("Занято {0} из {1} · хранитель {2}", bytesText(st.used), bytesText(st.total), bytesText(st.vaultBytes)), style = txt(12, 700, Ink2))
                     }
-                    Text("Папка /${KeeperSync.FOLDER} · последняя синхронизация: ${agoText(st.lastAt)}", style = txt(12, 700, Ink2))
+                    Text(trf("Папка /{0} · последняя синхронизация: {1}", KeeperSync.FOLDER, agoText(st.lastAt)), style = txt(12, 700, Ink2))
                 }
             }
             ErrorText(st.lastError ?: err)
@@ -136,14 +136,14 @@ fun SyncScreen(nav: Navigator) {
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFFFF3D6)).padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("На другом устройстве удалено документов: ${st.removedByOthers}. Здесь они тоже удалены.", style = txt(13, 700, Navy), modifier = Modifier.weight(1f))
-                GhostButton("Понятно", { app.keeperSync.clearRemovedNotice() })
+                Text(trf("На другом устройстве удалено документов: {0}. Здесь они тоже удалены.", st.removedByOthers), style = txt(13, 700, Navy), modifier = Modifier.weight(1f))
+                GhostButton(tr("Понятно"), { app.keeperSync.clearRemovedNotice() })
             }
             if (st.needsCloudPassword) {
                 var oldPw by remember { mutableStateOf("") }
                 var newPw by remember { mutableStateOf("") }
                 fun adopt() {
-                    if (oldPw.isEmpty() || newPw.length < 8) { err = "Введите текущий пароль этого телефона и новый пароль (не короче 8 символов)"; return }
+                    if (oldPw.isEmpty() || newPw.length < 8) { err = tr("Введите текущий пароль этого телефона и новый пароль (не короче 8 символов)"); return }
                     busy = true; err = null
                     scope.launch {
                         err = app.keeperSync.adoptCloudPassword(oldPw, newPw) ?: app.keeperSync.syncNow(manual = true)
@@ -153,24 +153,24 @@ fun SyncScreen(nav: Navigator) {
                 }
                 WhiteCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Пароль сменили на другом устройстве", style = head(16))
-                        Text("Введите новый пароль хранителя — здесь он заменит старый.", style = txt(13, 700, Ink2))
-                        KField("Текущий пароль этого телефона", oldPw, { oldPw = it }, Modifier.fillMaxWidth(), password = true)
-                        KField("Новый пароль (как на другом устройстве)", newPw, { newPw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::adopt)
-                        BigButton("Применить", ::adopt, Modifier.fillMaxWidth(), enabled = !busy)
+                        Text(tr("Пароль сменили на другом устройстве"), style = head(16))
+                        Text(tr("Введите новый пароль хранителя — здесь он заменит старый."), style = txt(13, 700, Ink2))
+                        KField(tr("Текущий пароль этого телефона"), oldPw, { oldPw = it }, Modifier.fillMaxWidth(), password = true)
+                        KField(tr("Новый пароль (как на другом устройстве)"), newPw, { newPw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::adopt)
+                        BigButton(tr("Применить"), ::adopt, Modifier.fillMaxWidth(), enabled = !busy)
                     }
                 }
             }
-            Banner("В облаке лежит только зашифрованная копия. Ключ — ваш пароль хранителя, он не покидает телефон.")
+            Banner(tr("В облаке лежит только зашифрованная копия. Ключ — ваш пароль хранителя, он не покидает телефон."))
 
             WhiteCard {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    ToggleRow("Сразу после изменений", st.autoOnChange) { app.keeperSync.setOptions(autoOnChange = it) }
+                    ToggleRow(tr("Сразу после изменений"), st.autoOnChange) { app.keeperSync.setOptions(autoOnChange = it) }
                     Divider()
                     Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Проверять обновления", style = txt(14, 700))
+                        Text(tr("Проверять обновления"), style = txt(14, 700))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(15 to "15 мин", 60 to "1 час", 0 to "вручную").forEach { (m, t) ->
+                            listOf(15 to tr("15 мин"), 60 to tr("1 час"), 0 to tr("вручную")).forEach { (m, t) ->
                                 val on = st.intervalMin == m
                                 Text(t, style = txt(13, 800, if (on) Color.White else Navy), modifier = Modifier.clip(RoundedCornerShape(12.dp))
                                     .background(if (on) Blue else Soft).clickable { app.keeperSync.setOptions(intervalMin = m) }.padding(horizontal = 12.dp, vertical = 8.dp))
@@ -178,13 +178,13 @@ fun SyncScreen(nav: Navigator) {
                         }
                     }
                     Divider()
-                    ToggleRow("Только по Wi-Fi", st.wifiOnly) { app.keeperSync.setOptions(wifiOnly = it) }
+                    ToggleRow(tr("Только по Wi-Fi"), st.wifiOnly) { app.keeperSync.setOptions(wifiOnly = it) }
                 }
             }
-            Text("Синхронизация идёт, пока приложение открыто.", style = txt(12, 600, Ink2))
+            Text(tr("Синхронизация идёт, пока приложение открыто."), style = txt(12, 600, Ink2))
 
             if (st.devices.isNotEmpty()) {
-                Text("УСТРОЙСТВА", style = txt(11, 800, Ink2))
+                Text(tr("УСТРОЙСТВА"), style = txt(11, 800, Ink2))
                 WhiteCard {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                         st.devices.forEachIndexed { i, d ->
@@ -192,10 +192,10 @@ fun SyncScreen(nav: Navigator) {
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Box(Modifier.size(10.dp).clip(RoundedCornerShape(99.dp)).background(if (System.currentTimeMillis() - d.at < 24 * 3600_000L) Green else Line2))
                                 Column(Modifier.weight(1f)) {
-                                    Text(d.name + if (d.self) " · это устройство" else "", style = txt(14, 800), maxLines = 1)
-                                    Text("${agoText(d.at)} · ${plural(d.docs.toLong(), "документ", "документа", "документов")}", style = txt(12, 700, Ink2))
+                                    Text(d.name + if (d.self) tr(" · это устройство") else "", style = txt(14, 800), maxLines = 1)
+                                    Text("${agoText(d.at)} · ${plural(d.docs.toLong(), tr("документ"), tr("документа"), tr("документов"))}", style = txt(12, 700, Ink2))
                                 }
-                                if (d.self) Icon(Ic.edit, "Переименовать", tint = Blue2, modifier = Modifier.size(16.dp))
+                                if (d.self) Icon(Ic.edit, tr("Переименовать"), tint = Blue2, modifier = Modifier.size(16.dp))
                             }
                             if (i < st.devices.lastIndex) Divider()
                         }
@@ -203,16 +203,16 @@ fun SyncScreen(nav: Navigator) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GhostButton("Выйти", { logout = true }, Modifier.weight(1f), color = Red, borderColor = Color(0xFFF2C9C9))
+                GhostButton(tr("Выйти"), { logout = true }, Modifier.weight(1f), color = Red, borderColor = Color(0xFFF2C9C9))
                 if (st.busy || busy) Box(Modifier.weight(2f).height(56.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
-                else BigButton("Синхронизировать", { scope.launch { err = app.keeperSync.syncNow(manual = true) } }, Modifier.weight(2f), icon = Ic.sync)
+                else BigButton(tr("Синхронизировать"), { scope.launch { err = app.keeperSync.syncNow(manual = true) } }, Modifier.weight(2f), icon = Ic.sync)
             }
         }
     }
-    if (logout) ConfirmDialog("Отключить MEGA?", "Документы на телефоне останутся. Копия в MEGA тоже останется — удалить её можно в самой MEGA.", "Отключить", { logout = false }) {
+    if (logout) ConfirmDialog(tr("Отключить MEGA?"), tr("Документы на телефоне останутся. Копия в MEGA тоже останется — удалить её можно в самой MEGA."), tr("Отключить"), { logout = false }) {
         logout = false; scope.launch { app.keeperSync.disconnect() }
     }
-    if (rename) NameDialog("Имя устройства", app.keeperSync.deviceName, "Сохранить", { rename = false }) { n ->
+    if (rename) NameDialog(tr("Имя устройства"), app.keeperSync.deviceName, tr("Сохранить"), { rename = false }) { n ->
         rename = false; app.keeperSync.deviceName = n; scope.launch { app.keeperSync.syncNow(manual = true) }
     }
 }

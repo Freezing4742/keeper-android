@@ -76,7 +76,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     val s = snap ?: run { Screen {}; return }
     val card = cardId?.let { id -> s.cards.firstOrNull { it.id == id } }
     // карточку удалили (например, на другом устройстве) — уходим, а не показываем пустой экран
-    if (cardId != null && card == null) { LaunchedEffect(Unit) { if (nav.top is Route.Edit) { Toast.makeText(ctx, "Документ удалён", Toast.LENGTH_SHORT).show(); nav.back() } }; Screen {}; return }
+    if (cardId != null && card == null) { LaunchedEffect(Unit) { if (nav.top is Route.Edit) { Toast.makeText(ctx, tr("Документ удалён"), Toast.LENGTH_SHORT).show(); nav.back() } }; Screen {}; return }
 
     // черновик, сохранённый при автоблокировке (поля и новые страницы были зашифрованы ключом хранилища)
     val draft = remember { if (startWith == "draft") Draft.take(app) else null }
@@ -108,7 +108,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     }
 
     val pageNo = { (card?.pages?.count { it.doc.id !in removed } ?: 0) + pending.size + 1 }
-    fun defaultLabel() = if (def.id == "k-pass" || def.id == "k-id") (if (pageNo() == 1) "Разворот" else "Стр. ${pageNo()}") else "Стр. ${pageNo()}"
+    fun defaultLabel() = if (def.id == "k-pass" || def.id == "k-id") (if (pageNo() == 1) tr("Разворот") else trf("Стр. {0}", pageNo())) else trf("Стр. {0}", pageNo())
 
     val dirty = pending.isNotEmpty() || removed.isNotEmpty() || fields.value != initialFields || labels.value != initialLabels ||
         catId != (card?.categoryId ?: catIdArg ?: catId) || remind >= 0 || draft != null
@@ -126,20 +126,20 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     }
 
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) camera = true else Toast.makeText(ctx, "Без доступа к камере можно добавить фото или PDF из файлов", Toast.LENGTH_LONG).show()
+        if (ok) camera = true else Toast.makeText(ctx, tr("Без доступа к камере можно добавить фото или PDF из файлов"), Toast.LENGTH_LONG).show()
     }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         app.externalActivityOpen = false
-        if (uri != null) scope.launch { cropping = Media.loadOriented(ctx, uri) ?: run { Toast.makeText(ctx, "Не удалось открыть фото", Toast.LENGTH_SHORT).show(); null } }
+        if (uri != null) scope.launch { cropping = Media.loadOriented(ctx, uri) ?: run { Toast.makeText(ctx, tr("Не удалось открыть фото"), Toast.LENGTH_SHORT).show(); null } }
     }
     val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         app.externalActivityOpen = false
         if (uri != null) scope.launch {
             val f = Media.copyToTemp(ctx, uri, ".pdf")
-            if (f == null) { Toast.makeText(ctx, "Не удалось прочитать PDF", Toast.LENGTH_SHORT).show(); return@launch }
+            if (f == null) { Toast.makeText(ctx, tr("Не удалось прочитать PDF"), Toast.LENGTH_SHORT).show(); return@launch }
             // PDF с паролем или повреждённый: превью не будет, но файл можно сохранить
             val prev = runCatching { Media.renderPdf(ctx, kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { f.readBytes() }, 400, 1).firstOrNull() }.getOrNull()
-            if (prev == null) Toast.makeText(ctx, "PDF без предпросмотра (защищён паролем или повреждён) — сохранится как есть", Toast.LENGTH_LONG).show()
+            if (prev == null) Toast.makeText(ctx, tr("PDF без предпросмотра (защищён паролем или повреждён) — сохранится как есть"), Toast.LENGTH_LONG).show()
             pending.add(Pending(f, "application/pdf", "PDF", prev))
         }
     }
@@ -154,10 +154,10 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     fun save() {
         val cid = catId ?: return
         if (fields.value.values.all { it.isBlank() } && pending.isEmpty() && (card?.pages?.isEmpty() != false)) {
-            Toast.makeText(ctx, "Заполните хотя бы одно поле или добавьте страницу", Toast.LENGTH_SHORT).show(); return
+            Toast.makeText(ctx, tr("Заполните хотя бы одно поле или добавьте страницу"), Toast.LENGTH_SHORT).show(); return
         }
         val bad = def.fields.filter { it.kind == FieldKind.DATE }.firstOrNull { f -> fields.value[f.key]?.trim()?.let { it.isNotEmpty() && parseDate(it) == null } == true }
-        if (bad != null) { Toast.makeText(ctx, "Проверьте дату: «${bad.label}»", Toast.LENGTH_LONG).show(); return }
+        if (bad != null) { Toast.makeText(ctx, trf("Проверьте дату: «{0}»", bad.label), Toast.LENGTH_LONG).show(); return }
         busy = true
         val pages = pending.toList()
         val changed = fields.value.filter { (k, v) -> v.trim() != (initialFields[k] ?: "").trim() } +
@@ -177,7 +177,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                         card.id
                     }
                 }
-                if (id == null) { busy = false; Toast.makeText(ctx, "Не удалось сохранить", Toast.LENGTH_LONG).show(); return@launch }
+                if (id == null) { busy = false; Toast.makeText(ctx, tr("Не удалось сохранить"), Toast.LENGTH_LONG).show(); return@launch }
                 var dup = 0; var fail = 0
                 for (p in pages) {
                     val c = st.current().cards.firstOrNull { it.id == id }
@@ -192,8 +192,8 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                 pending.clear()
                 Thumbs.clear()
                 busy = false
-                if (dup > 0) Toast.makeText(ctx, "Такой файл уже есть в другом документе — пропущен", Toast.LENGTH_LONG).show()
-                if (fail > 0) Toast.makeText(ctx, "Не удалось добавить страниц: $fail", Toast.LENGTH_LONG).show()
+                if (dup > 0) Toast.makeText(ctx, tr("Такой файл уже есть в другом документе — пропущен"), Toast.LENGTH_LONG).show()
+                if (fail > 0) Toast.makeText(ctx, trf("Не удалось добавить страниц: {0}", fail), Toast.LENGTH_LONG).show()
                 if (nav.top is Route.Edit) { if (card == null) nav.replace(Route.CardView(id)) else nav.back() }
             } finally { app.release() }
         }
@@ -204,9 +204,9 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     Screen {
         Column(Modifier.fillMaxSize().imePadding()) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                TopBar(if (card == null) (if (def.note) "Новая заметка" else "Новый документ") else "Изменить", ::leave)
+                TopBar(if (card == null) (if (def.note) tr("Новая заметка") else tr("Новый документ")) else tr("Изменить"), ::leave)
                 if (card == null || s.categories.size > 1) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("КАТЕГОРИЯ", style = txt(11, 800, Ink2))
+                    Text(tr("КАТЕГОРИЯ"), style = txt(11, 800, Ink2))
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         s.categories.forEach { (d, c) ->
                             val on = c.id == catId
@@ -222,8 +222,8 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                         }
                     }
                 }
-                if (!def.note) {
-                    Text("СТРАНИЦЫ", style = txt(11, 800, Ink2))
+                run {
+                    Text(if (def.note) tr("ВЛОЖЕНИЯ") else tr("СТРАНИЦЫ"), style = txt(11, 800, Ink2))
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         card?.pages?.filter { it.doc.id !in removed }?.forEach { p ->
                             PageTile(p.label.let { labels.value[p.doc.id] ?: it }, null, p.doc.id, def, p.isPdf) { pageMenu = p }
@@ -231,8 +231,8 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                         pending.forEach { p -> PageTile(p.label, p.preview, null, def, p.mime == "application/pdf") { pageMenu = p } }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AddSource(Ic.camera, "Камера", Modifier.weight(1f), primary = true) { openCamera() }
-                        AddSource(Ic.gallery, "Фото", Modifier.weight(1f)) {
+                        AddSource(Ic.camera, tr("Камера"), Modifier.weight(1f), primary = true) { openCamera() }
+                        AddSource(Ic.gallery, tr("Фото"), Modifier.weight(1f)) {
                             app.externalActivityOpen = true; gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         }
                         AddSource(Ic.pdf, "PDF", Modifier.weight(1f)) { app.externalActivityOpen = true; pdf.launch(arrayOf("application/pdf")) }
@@ -251,7 +251,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                                         Modifier.weight(1f),
                                         keyboard = when (f.kind) { FieldKind.DATE, FieldKind.NUMBER -> KeyboardType.Number; else -> KeyboardType.Text },
                                         multiline = f.kind == FieldKind.MULTILINE,
-                                        placeholder = if (f.kind == FieldKind.DATE) "дд.мм.гггг" else "",
+                                        placeholder = if (f.kind == FieldKind.DATE) tr("дд.мм.гггг") else "",
                                         secret = f.kind == FieldKind.NUMBER || f.key in SECRET_FIELDS)
                                 }
                             }
@@ -260,9 +260,9 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                 }
                 if (def.fields.any { it.key == "expires" }) WhiteCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Предупреждать в приложении до окончания", style = txt(14, 800))
+                        Text(tr("Предупреждать в приложении до окончания"), style = txt(14, 800))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(0 to "Нет", 30 to "30 дн.", 90 to "90 дн.", 180 to "180 дн.").forEach { (d, t) ->
+                            listOf(0 to tr("Нет"), 30 to tr("30 дн."), 90 to tr("90 дн."), 180 to tr("180 дн.")).forEach { (d, t) ->
                                 val on = effRemind == d
                                 Text(t, style = txt(13, 800, if (on) Color.White else Navy), modifier = Modifier.clip(RoundedCornerShape(12.dp))
                                     .background(if (on) Blue else Soft).clickable { remind = d }.padding(horizontal = 12.dp, vertical = 8.dp))
@@ -272,9 +272,9 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                 }
             }
             Row(Modifier.fillMaxWidth().padding(20.dp, 8.dp, 20.dp, 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GhostButton("Отмена", ::leave, Modifier.weight(1f))
+                GhostButton(tr("Отмена"), ::leave, Modifier.weight(1f))
                 if (busy) Box(Modifier.weight(2f).height(56.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
-                else BigButton("Сохранить", ::save, Modifier.weight(2f), icon = Ic.check)
+                else BigButton(tr("Сохранить"), ::save, Modifier.weight(2f), icon = Ic.check)
             }
         }
         if (camera) CameraCapture(onCaptured = { b -> camera = false; cropping = b }, onCancel = { camera = false })
@@ -295,7 +295,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
             pending.remove(m); Media.wipeFile(m.file); pageMenu = null
         }
     }
-    if (confirmLeave) ConfirmDialog("Выйти без сохранения?", "Изменения и новые страницы не сохранятся.", "Выйти", { confirmLeave = false }) { confirmLeave = false; Draft.discard(ctx); nav.back() }
+    if (confirmLeave) ConfirmDialog(tr("Выйти без сохранения?"), tr("Изменения и новые страницы не сохранятся."), tr("Выйти"), { confirmLeave = false }) { confirmLeave = false; Draft.discard(ctx); nav.back() }
 }
 
 @Composable
@@ -322,10 +322,10 @@ private fun PageDialog(label: String, onDismiss: () -> Unit, onRename: (String) 
     var v by remember { mutableStateOf(label) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss, containerColor = Color.White,
-        title = { Text("Страница", style = head(18)) },
-        text = { KField("Подпись", v, { v = it.take(30) }, Modifier.fillMaxWidth()) },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = { if (v.isNotBlank()) onRename(v.trim()) }) { Text("Готово", style = txt(15, 800, Blue2)) } },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onDelete) { Text("Удалить страницу", style = txt(15, 800, Red)) } },
+        title = { Text(tr("Страница"), style = head(18)) },
+        text = { KField(tr("Подпись"), v, { v = it.take(30) }, Modifier.fillMaxWidth()) },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { if (v.isNotBlank()) onRename(v.trim()) }) { Text(tr("Готово"), style = txt(15, 800, Blue2)) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDelete) { Text(tr("Удалить страницу"), style = txt(15, 800, Red)) } },
     )
 }
 
@@ -338,9 +338,9 @@ private fun CropEditor(src: Bitmap, onCancel: () -> Unit, onDone: (Bitmap) -> Un
     androidx.activity.compose.BackHandler { onCancel() }
     Column(Modifier.fillMaxSize().background(Color(0xFF0A1330)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SquareButton(Ic.close, "Отмена", onCancel, tint = Color.White, bg = Color(0x22FFFFFF), border = Color(0x33FFFFFF))
-            Text("Обрезать края", style = head(18, Color.White), modifier = Modifier.weight(1f))
-            SquareButton(Ic.rotate, "Повернуть", { bmp = Media.rotate(bmp, 90); l = 0.03f; t = 0.03f; r = 0.97f; b = 0.97f }, tint = Color.White, bg = Color(0x22FFFFFF), border = Color(0x33FFFFFF))
+            SquareButton(Ic.close, tr("Отмена"), onCancel, tint = Color.White, bg = Color(0x22FFFFFF), border = Color(0x33FFFFFF))
+            Text(tr("Обрезать края"), style = head(18, Color.White), modifier = Modifier.weight(1f))
+            SquareButton(Ic.rotate, tr("Повернуть"), { bmp = Media.rotate(bmp, 90); l = 0.03f; t = 0.03f; r = 0.97f; b = 0.97f }, tint = Color.White, bg = Color(0x22FFFFFF), border = Color(0x33FFFFFF))
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val ratio = bmp.width.toFloat() / bmp.height
@@ -384,10 +384,10 @@ private fun CropEditor(src: Bitmap, onCancel: () -> Unit, onDone: (Bitmap) -> Un
                 }
             }
         }
-        Text("Перетащите углы к краям документа", style = txt(13, 700, Color(0xFFB9C8EA)), modifier = Modifier.align(Alignment.CenterHorizontally))
+        Text(tr("Перетащите углы к краям документа"), style = txt(13, 700, Color(0xFFB9C8EA)), modifier = Modifier.align(Alignment.CenterHorizontally))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GhostButton("Без обрезки", { onDone(bmp) }, Modifier.weight(1f), color = Color.White, borderColor = Color(0x55FFFFFF))
-            BigButton("Готово", { onDone(Media.crop(bmp, l, t, r, b)) }, Modifier.weight(1f), icon = Ic.crop)
+            GhostButton(tr("Без обрезки"), { onDone(bmp) }, Modifier.weight(1f), color = Color.White, borderColor = Color(0x55FFFFFF))
+            BigButton(tr("Готово"), { onDone(Media.crop(bmp, l, t, r, b)) }, Modifier.weight(1f), icon = Ic.crop)
         }
     }
 }

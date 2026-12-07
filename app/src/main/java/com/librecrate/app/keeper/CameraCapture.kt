@@ -64,7 +64,7 @@ fun CameraCapture(onCaptured: (Bitmap) -> Unit, onCancel: () -> Unit) {
                 val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
                 p.unbindAll()
                 p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
-            }.onFailure { err = "Камера недоступна" }
+            }.onFailure { err = tr("Камера недоступна") }
         }, ContextCompat.getMainExecutor(ctx))
         onDispose { runCatching { provider?.unbindAll() } }
     }
@@ -85,24 +85,24 @@ fun CameraCapture(onCaptured: (Bitmap) -> Unit, onCancel: () -> Unit) {
                     val b = bytes?.let { Media.decodeOriented(it, deg) }
                     bytes?.fill(0)
                     busy = false
-                    if (b != null) onCaptured(b) else err = "Не удалось сделать снимок"
+                    if (b != null) onCaptured(b) else err = tr("Не удалось сделать снимок")
                 }
             }
-            override fun onError(e: ImageCaptureException) { busy = false; err = "Не удалось сделать снимок" }
+            override fun onError(e: ImageCaptureException) { busy = false; err = tr("Не удалось сделать снимок") }
         })
     }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0A1330))) {
         AndroidView({ previewView }, Modifier.fillMaxSize())
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SquareButton(Ic.close, "Закрыть камеру", onCancel, tint = Color.White, bg = Color(0x55000000), border = Color(0x33FFFFFF))
-            Text("Документ целиком в кадре", style = txt(14, 800, Color.White), modifier = Modifier.weight(1f))
+            SquareButton(Ic.close, tr("Закрыть камеру"), onCancel, tint = Color.White, bg = Color(0x55000000), border = Color(0x33FFFFFF))
+            Text(tr("Документ целиком в кадре"), style = txt(14, 800, Color.White), modifier = Modifier.weight(1f))
         }
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             err?.let { Text(it, style = txt(13, 800, Color.White), modifier = Modifier.clip(CircleShape).background(Color(0xCCB4234A)).padding(horizontal = 14.dp, vertical = 6.dp)) }
             Box(
                 Modifier.size(78.dp).clip(CircleShape).background(Color.White).border(4.dp, Color(0xFF3D7BFF), CircleShape)
-                    .clickable(enabled = !busy, role = Role.Button, onClickLabel = "Снять") { shoot() },
+                    .clickable(enabled = !busy, role = Role.Button, onClickLabel = tr("Снять")) { shoot() },
                 contentAlignment = Alignment.Center,
             ) { if (busy) CircularProgressIndicator(color = Color(0xFF3D7BFF)) }
         }

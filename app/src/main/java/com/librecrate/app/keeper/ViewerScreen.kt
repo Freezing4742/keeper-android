@@ -103,7 +103,7 @@ fun ViewerScreen(nav: Navigator, cardId: String, startPage: Int) {
         if (card == null || s == null) {
             CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
         } else if (s.isEmpty()) {
-            Text("Нет страниц", style = txt(15, 700, Color.White), modifier = Modifier.align(Alignment.Center))
+            Text(tr("Нет страниц"), style = txt(15, 700, Color.White), modifier = Modifier.align(Alignment.Center))
         } else {
             val pager = rememberPagerState(initialPage = start.coerceIn(0, s.lastIndex)) { s.size }
             var zoomed by remember { mutableStateOf(false) }
@@ -122,21 +122,21 @@ fun ViewerScreen(nav: Navigator, cardId: String, startPage: Int) {
                 val b = bmp
                 if (b != null) Zoomable(b, active = i == pager.currentPage) { sc -> if (i == pager.currentPage) { zoomed = sc > 1.01f; zoomLabel = sc } }
                 else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (failed) Text("Не удалось открыть страницу", style = txt(14, 700, Color.White)) else CircularProgressIndicator(color = Color.White)
+                    if (failed) Text(tr("Не удалось открыть страницу"), style = txt(14, 700, Color.White)) else CircularProgressIndicator(color = Color.White)
                 }
             }
             val cur = s[pager.currentPage.coerceIn(0, s.lastIndex)] // страницу могли удалить на другом устройстве во время просмотра
             Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0x990A1330)).padding(14.dp, 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SquareButton(Ic.close, "Закрыть", { nav.back() }, tint = Color.White, bg = Color(0x22FFFFFF), border = Color(0x33FFFFFF))
+                    SquareButton(Ic.close, tr("Закрыть"), { nav.back() }, tint = Color.White, bg = Color(0x22FFFFFF), border = Color(0x33FFFFFF))
                     Column(Modifier.weight(1f)) {
                         Text(card.title, style = txt(15, 800, Color.White), maxLines = 1)
-                        Text(cur.page.label + if (cur.pdfCount > 1) " · стр. ${cur.pdfIndex + 1} из ${cur.pdfCount}" else "", style = txt(12, 700, Color(0xFFB9C8EA)), maxLines = 1)
+                        Text(cur.page.label + if (cur.pdfCount > 1) trf(" · стр. {0} из {1}", cur.pdfIndex + 1, cur.pdfCount) else "", style = txt(12, 700, Color(0xFFB9C8EA)), maxLines = 1)
                     }
                     Text("${pager.currentPage + 1} / ${s.size}", style = txt(13, 800, Color.White))
                 }
             }
-            Text(if (zoomed) "×" + "%.1f".format(zoomLabel).replace('.', ',') else "Двумя пальцами — увеличить · двойное касание — ×2,5",
+            Text(if (zoomed) "×" + "%.1f".format(zoomLabel).replace('.', ',') else tr("Двумя пальцами — увеличить · двойное касание — ×2,5"),
                 style = txt(12, 700, Color.White), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)
                     .clip(RoundedCornerShape(999.dp)).background(Color(0x990A1330)).padding(horizontal = 14.dp, vertical = 7.dp))
         }
@@ -193,7 +193,7 @@ private fun Zoomable(b: Bitmap, active: Boolean, onScale: (Float) -> Unit) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        Image(b.asImageBitmap(), "Страница документа", Modifier.fillMaxSize().graphicsLayer {
+        Image(b.asImageBitmap(), tr("Страница документа"), Modifier.fillMaxSize().graphicsLayer {
             scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
         }, contentScale = ContentScale.Fit)
     }

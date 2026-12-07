@@ -65,6 +65,19 @@ object Media {
     }
 
     private fun loadOrientedUnsafe(ctx: Context, uri: Uri): Bitmap? {
+        // Android 9+: ImageDecoder надёжно читает HEIC/WebP/современные форматы галереи и сам применяет поворот.
+        if (android.os.Build.VERSION.SDK_INT >= 28) runCatching {
+            val src = android.graphics.ImageDecoder.createSource(ctx.contentResolver, uri)
+            return android.graphics.ImageDecoder.decodeBitmap(src) { dec, info, _ ->
+                dec.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE // мягкий bitmap — можно рисовать на канве и обрезать
+                dec.isMutableRequired = false
+                val w = info.size.width; val h = info.size.height
+                var s = 1
+                while (maxOf(w, h) / s > MAX_SIDE) s *= 2
+                if (s > 1) dec.setTargetSampleSize(s)
+            }
+        }
+        // запасной путь (старые Android или сбой ImageDecoder) — BitmapFactory + EXIF вручную
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
         var sample = 1
