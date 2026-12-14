@@ -212,7 +212,8 @@ class KeeperSync(
             err = e.message
         } catch (e: OutOfMemoryError) {
             err = tr("Не хватило памяти для копии — освободите память телефона")
-        } catch (e: Exception) {
+        } catch (e: Throwable) { // не только Exception: NoClassDefFoundError/UnsatisfiedLinkError/StackOverflowError из ядра не должны ронять экран
+            com.librecrate.app.util.ErrorLogger.logException(ctx, "KeeperSync", "sync failed", e)
             err = trf("Ошибка синхронизации: {0}", e.javaClass.simpleName)
         } finally {
             p.edit().apply { if (err == null) { putLong("lastAt", System.currentTimeMillis()); remove("lastError") } else putString("lastError", err) }.apply()
@@ -234,6 +235,7 @@ class KeeperSync(
         // 1. Чужие копии, изменившиеся с прошлого раза: скачать и слить (под замком хранителя — правки ждут)
         var changedHere = false
         for (n in copies(folder).filter { it.name != myName && seen.optString(it.name) != it.handle }) {
+            if (!vault.isOpen()) throw SyncProblem(tr("Хранилище заблокировано")) // заблокировали посреди синхронизации
             val tmp = File(Media.tmpDir(ctx), "in-${UUID.randomUUID()}.lcv")
             try {
                 client.downloadToFile(n, tmp)
@@ -259,6 +261,7 @@ class KeeperSync(
         // 2. Своя копия: выгрузить, если данные новее выгруженного. Номер поколения запоминается ДО снятия копии:
         //    правка во время выгрузки поднимет номер, и следующий цикл выгрузит снова — правка не теряется.
         val mine = folder.children.filter { !it.isFolder && it.name == myName }
+        if (!vault.isOpen()) throw SyncProblem(tr("Хранилище заблокировано"))
         if (dirty() || mine.isEmpty()) {
             val tmp = File(Media.tmpDir(ctx), "out-${UUID.randomUUID()}.lcv")
             try {

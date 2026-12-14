@@ -89,6 +89,7 @@ fun SyncScreen(nav: Navigator) {
                         val ok = withContext(Dispatchers.Default) { app.encryptionManager.checkPassword(vpw) }
                         if (!ok) { err = tr("Неверный пароль хранителя"); busy = false; return@launch }
                         err = try { app.keeperSync.connect(email, pw, code, vpw); app.keeperSync.syncNow(manual = true) }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
                         catch (e: MegaException) { e.message ?: tr("Ошибка MEGA") } catch (e: Exception) { trf("Ошибка: {0}", e.javaClass.simpleName) }
                         pw = ""; vpw = ""; busy = false
                     }
@@ -107,110 +108,109 @@ fun SyncScreen(nav: Navigator) {
                 ErrorText(err)
                 if (busy) CircularProgressIndicator(color = Blue, modifier = Modifier.align(Alignment.CenterHorizontally))
                 else BigButton(tr("Подключить MEGA"), ::connect, Modifier.fillMaxWidth(), icon = Ic.cloud)
-                return@Column
-            }
-
-            WhiteCard {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFFD9272E)), contentAlignment = Alignment.Center) {
-                            Text("M", style = head(20, Color.White))
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text("MEGA", style = head(16))
-                            Text(st.email, style = txt(13, 700, Ink2), maxLines = 1)
-                        }
-                        if (st.lastError == null) Pill(tr("подключено"), Color(0xFFD7F3EC), Green) else Pill(tr("ошибка"), Color(0xFFFFECEC), Red)
-                    }
-                    if (st.total > 0) {
-                        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp)).background(Soft)) {
-                            Box(Modifier.fillMaxHeight().fillMaxWidth((st.used.toFloat() / st.total).coerceIn(0.01f, 1f)).clip(RoundedCornerShape(99.dp)).background(BlueBrush))
-                        }
-                        Text(trf("Занято {0} из {1} · хранитель {2}", bytesText(st.used), bytesText(st.total), bytesText(st.vaultBytes)), style = txt(12, 700, Ink2))
-                    }
-                    Text(trf("Папка /{0} · последняя синхронизация: {1}", KeeperSync.FOLDER, agoText(st.lastAt)), style = txt(12, 700, Ink2))
-                }
-            }
-            ErrorText(st.lastError ?: err)
-            if (st.removedByOthers > 0) Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFFFF3D6)).padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(trf("На другом устройстве удалено документов: {0}. Здесь они тоже удалены.", st.removedByOthers), style = txt(13, 700, Navy), modifier = Modifier.weight(1f))
-                GhostButton(tr("Понятно"), { app.keeperSync.clearRemovedNotice() })
-            }
-            if (st.needsCloudPassword) {
-                var oldPw by remember { mutableStateOf("") }
-                var newPw by remember { mutableStateOf("") }
-                fun adopt() {
-                    if (oldPw.isEmpty() || newPw.length < 8) { err = tr("Введите текущий пароль этого телефона и новый пароль (не короче 8 символов)"); return }
-                    busy = true; err = null
-                    scope.launch {
-                        err = app.keeperSync.adoptCloudPassword(oldPw, newPw) ?: app.keeperSync.syncNow(manual = true)
-                        if (err == null) { oldPw = ""; newPw = "" }
-                        busy = false
-                    }
-                }
+            } else {
                 WhiteCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(tr("Пароль сменили на другом устройстве"), style = head(16))
-                        Text(tr("Введите новый пароль хранителя — здесь он заменит старый."), style = txt(13, 700, Ink2))
-                        KField(tr("Текущий пароль этого телефона"), oldPw, { oldPw = it }, Modifier.fillMaxWidth(), password = true)
-                        KField(tr("Новый пароль (как на другом устройстве)"), newPw, { newPw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::adopt)
-                        BigButton(tr("Применить"), ::adopt, Modifier.fillMaxWidth(), enabled = !busy)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFFD9272E)), contentAlignment = Alignment.Center) {
+                                Text("M", style = head(20, Color.White))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text("MEGA", style = head(16))
+                                Text(st.email, style = txt(13, 700, Ink2), maxLines = 1)
+                            }
+                            if (st.lastError == null) Pill(tr("подключено"), Color(0xFFD7F3EC), Green) else Pill(tr("ошибка"), Color(0xFFFFECEC), Red)
+                        }
+                        if (st.total > 0) {
+                            Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp)).background(Soft)) {
+                                Box(Modifier.fillMaxHeight().fillMaxWidth((st.used.toFloat() / st.total).coerceIn(0.01f, 1f)).clip(RoundedCornerShape(99.dp)).background(BlueBrush))
+                            }
+                            Text(trf("Занято {0} из {1} · хранитель {2}", bytesText(st.used), bytesText(st.total), bytesText(st.vaultBytes)), style = txt(12, 700, Ink2))
+                        }
+                        Text(trf("Папка /{0} · последняя синхронизация: {1}", KeeperSync.FOLDER, agoText(st.lastAt)), style = txt(12, 700, Ink2))
                     }
                 }
-            }
-            Banner(tr("В облаке лежит только зашифрованная копия. Ключ — ваш пароль хранителя, он не покидает телефон."))
-
-            WhiteCard {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    ToggleRow(tr("Сразу после изменений"), st.autoOnChange) { app.keeperSync.setOptions(autoOnChange = it) }
-                    Divider()
-                    Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(tr("Проверять обновления"), style = txt(14, 700))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(15 to tr("15 мин"), 60 to tr("1 час"), 0 to tr("вручную")).forEach { (m, t) ->
-                                val on = st.intervalMin == m
-                                Text(t, style = txt(13, 800, if (on) Color.White else Navy), modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                                    .background(if (on) Blue else Soft).clickable { app.keeperSync.setOptions(intervalMin = m) }.padding(horizontal = 12.dp, vertical = 8.dp))
-                            }
+                ErrorText(st.lastError ?: err)
+                if (st.removedByOthers > 0) Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFFFF3D6)).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(trf("На другом устройстве удалено документов: {0}. Здесь они тоже удалены.", st.removedByOthers), style = txt(13, 700, Navy), modifier = Modifier.weight(1f))
+                    GhostButton(tr("Понятно"), { app.keeperSync.clearRemovedNotice() })
+                }
+                if (st.needsCloudPassword) {
+                    var oldPw by remember { mutableStateOf("") }
+                    var newPw by remember { mutableStateOf("") }
+                    fun adopt() {
+                        if (oldPw.isEmpty() || newPw.length < 8) { err = tr("Введите текущий пароль этого телефона и новый пароль (не короче 8 символов)"); return }
+                        busy = true; err = null
+                        scope.launch {
+                            err = app.keeperSync.adoptCloudPassword(oldPw, newPw) ?: app.keeperSync.syncNow(manual = true)
+                            if (err == null) { oldPw = ""; newPw = "" }
+                            busy = false
                         }
                     }
-                    Divider()
-                    ToggleRow(tr("Только по Wi-Fi"), st.wifiOnly) { app.keeperSync.setOptions(wifiOnly = it) }
+                    WhiteCard {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(tr("Пароль сменили на другом устройстве"), style = head(16))
+                            Text(tr("Введите новый пароль хранителя — здесь он заменит старый."), style = txt(13, 700, Ink2))
+                            KField(tr("Текущий пароль этого телефона"), oldPw, { oldPw = it }, Modifier.fillMaxWidth(), password = true)
+                            KField(tr("Новый пароль (как на другом устройстве)"), newPw, { newPw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::adopt)
+                            BigButton(tr("Применить"), ::adopt, Modifier.fillMaxWidth(), enabled = !busy)
+                        }
+                    }
                 }
-            }
-            Text(tr("Синхронизация идёт, пока приложение открыто."), style = txt(12, 600, Ink2))
+                Banner(tr("В облаке лежит только зашифрованная копия. Ключ — ваш пароль хранителя, он не покидает телефон."))
 
-            if (st.devices.isNotEmpty()) {
-                Text(tr("УСТРОЙСТВА"), style = txt(11, 800, Ink2))
                 WhiteCard {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                        st.devices.forEachIndexed { i, d ->
-                            Row(Modifier.fillMaxWidth().then(if (d.self) Modifier.clickable { rename = true } else Modifier).padding(vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Box(Modifier.size(10.dp).clip(RoundedCornerShape(99.dp)).background(if (System.currentTimeMillis() - d.at < 24 * 3600_000L) Green else Line2))
-                                Column(Modifier.weight(1f)) {
-                                    Text(d.name + if (d.self) tr(" · это устройство") else "", style = txt(14, 800), maxLines = 1)
-                                    Text("${agoText(d.at)} · ${plural(d.docs.toLong(), tr("документ"), tr("документа"), tr("документов"))}", style = txt(12, 700, Ink2))
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        ToggleRow(tr("Сразу после изменений"), st.autoOnChange) { app.keeperSync.setOptions(autoOnChange = it) }
+                        Divider()
+                        Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(tr("Проверять обновления"), style = txt(14, 700))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(15 to tr("15 мин"), 60 to tr("1 час"), 0 to tr("вручную")).forEach { (m, t) ->
+                                    val on = st.intervalMin == m
+                                    Text(t, style = txt(13, 800, if (on) Color.White else Navy), modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                                        .background(if (on) Blue else Soft).clickable { app.keeperSync.setOptions(intervalMin = m) }.padding(horizontal = 12.dp, vertical = 8.dp))
                                 }
-                                if (d.self) Icon(Ic.edit, tr("Переименовать"), tint = Blue2, modifier = Modifier.size(16.dp))
                             }
-                            if (i < st.devices.lastIndex) Divider()
+                        }
+                        Divider()
+                        ToggleRow(tr("Только по Wi-Fi"), st.wifiOnly) { app.keeperSync.setOptions(wifiOnly = it) }
+                    }
+                }
+                Text(tr("Синхронизация идёт, пока приложение открыто."), style = txt(12, 600, Ink2))
+
+                if (st.devices.isNotEmpty()) {
+                    Text(tr("УСТРОЙСТВА"), style = txt(11, 800, Ink2))
+                    WhiteCard {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            st.devices.forEachIndexed { i, d ->
+                                Row(Modifier.fillMaxWidth().then(if (d.self) Modifier.clickable { rename = true } else Modifier).padding(vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Box(Modifier.size(10.dp).clip(RoundedCornerShape(99.dp)).background(if (System.currentTimeMillis() - d.at < 24 * 3600_000L) Green else Line2))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(d.name + if (d.self) tr(" · это устройство") else "", style = txt(14, 800), maxLines = 1)
+                                        Text("${agoText(d.at)} · ${plural(d.docs.toLong(), tr("документ"), tr("документа"), tr("документов"))}", style = txt(12, 700, Ink2))
+                                    }
+                                    if (d.self) Icon(Ic.edit, tr("Переименовать"), tint = Blue2, modifier = Modifier.size(16.dp))
+                                }
+                                if (i < st.devices.lastIndex) Divider()
+                            }
                         }
                     }
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GhostButton(tr("Выйти"), { logout = true }, Modifier.weight(1f), color = Red, borderColor = Color(0xFFF2C9C9))
-                if (st.busy || busy) Box(Modifier.weight(2f).height(56.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
-                else BigButton(tr("Синхронизировать"), { scope.launch { err = app.keeperSync.syncNow(manual = true) } }, Modifier.weight(2f), icon = Ic.sync)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GhostButton(tr("Выйти"), { logout = true }, Modifier.weight(1f), color = Red, borderColor = Color(0xFFF2C9C9))
+                    if (st.busy || busy) Box(Modifier.weight(2f).height(56.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
+                    else BigButton(tr("Синхронизировать"), { scope.launch { err = app.keeperSync.syncNow(manual = true) } }, Modifier.weight(2f), icon = Ic.sync)
+                }
             }
         }
     }
     if (logout) ConfirmDialog(tr("Отключить MEGA?"), tr("Документы на телефоне останутся. Копия в MEGA тоже останется — удалить её можно в самой MEGA."), tr("Отключить"), { logout = false }) {
-        logout = false; scope.launch { app.keeperSync.disconnect() }
+        logout = false; scope.launch { runCatching { app.keeperSync.disconnect() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; err = trf("Ошибка: {0}", it.javaClass.simpleName) } }
     }
     if (rename) NameDialog(tr("Имя устройства"), app.keeperSync.deviceName, tr("Сохранить"), { rename = false }) { n ->
         rename = false; app.keeperSync.deviceName = n; scope.launch { app.keeperSync.syncNow(manual = true) }
