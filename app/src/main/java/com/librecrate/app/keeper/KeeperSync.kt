@@ -312,7 +312,10 @@ class KeeperSync(
         //    Пометки сохраняются сразу: обрыв посреди цикла их не теряет.
         val others = copies(folder).filter { !isMine(it.name) }.map { SyncPlan.Copy(it.name, it.handle, it.mtime) }
         val skipped = SyncPlan.cleanSkipped(others, SyncPlan.parseSkipped(p.getString("skipped", null)))
-        p.edit().putString("skipped", SyncPlan.skippedJson(skipped)).apply()
+        synchronized(this) {
+            if (!valid()) throw PasswordChanged()
+            p.edit().putString("skipped", SyncPlan.skippedJson(skipped)).commit()
+        }
         try {
             for (c in SyncPlan.toMerge(others, seen, skipped)) {
                 if (!vault.isOpen()) throw SyncProblem(tr("Хранилище заблокировано")) // заблокировали посреди синхронизации
@@ -330,18 +333,21 @@ class KeeperSync(
                         is VaultRepository.MergeOutcome.Failed -> throw SyncProblem(trf("Не удалось слить копию устройства ({0})", r.reason))
                     }
                 } finally { Media.wipeFile(tmp) }
-                // пароль сменили посреди цикла — пометки о пропусках (по старому паролю) не пишем, слитое сольётся снова
-                if (!valid()) throw PasswordChanged()
+                // пароль сменили посреди цикла — пометки о пропусках (по старому паролю) не пишем, слитое сольётся снова.
+                // Проверка и запись — под тем же замком, что смена пароля: между ними смена не вклинится.
                 // слитое ждёт применения удалений — отметка вместе с seen: обрыв сети дальше её не теряет
-                p.edit().putString("seen", SyncPlan.seenJson(seen)).putString("skipped", SyncPlan.skippedJson(skipped))
-                    .apply { if (merged) putBoolean("tombPending", true) }.apply()
+                synchronized(this) {
+                    if (!valid()) throw PasswordChanged()
+                    p.edit().putString("seen", SyncPlan.seenJson(seen)).putString("skipped", SyncPlan.skippedJson(skipped))
+                        .apply { if (merged) putBoolean("tombPending", true) }.commit()
+                }
             }
         } finally {
             // удаления с других телефонов — сразу после слияния, даже если дальше синхронизация оборвалась
             runCatching { applyPendingTombstones() }
-            if (valid()) {
-                val conflicts = SyncPlan.passwordConflicts(others, seen, skipped).map { it.name }
-                p.edit().putString("pwConflicts", org.json.JSONArray(conflicts).toString()).apply()
+            val conflicts = SyncPlan.passwordConflicts(others, seen, skipped).map { it.name }
+            synchronized(this) {
+                if (valid()) p.edit().putString("pwConflicts", org.json.JSONArray(conflicts).toString()).commit()
             }
         }
 
