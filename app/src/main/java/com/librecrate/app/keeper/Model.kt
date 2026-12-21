@@ -160,7 +160,13 @@ private val RU = DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(jav
 fun parseDate(s: String): LocalDate? = s.trim().let { v ->
     runCatching { LocalDate.parse(v) }.getOrNull() ?: runCatching { LocalDate.parse(v, RU) }.getOrNull()
 }
-fun showDate(s: String): String = parseDate(s)?.format(RU) ?: s
+/** Дата для показа — в формате языка: ru/de дд.мм.гггг, en — по стране телефона («Dec 21, 2026» / «21 Dec 2026»). */
+fun showDate(s: String): String = parseDate(s)?.let { fmtDate(it) } ?: s
+fun fmtDate(d: LocalDate): String = if (I18n.lang == 1)
+    d.format(DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(java.util.Locale.getDefault()))
+    else d.format(RU)
+/** Дата в поле ввода: всегда дд.мм.гггг (как подсказывает маска). */
+fun inputDate(s: String): String = parseDate(s)?.format(RU) ?: s
 
 fun mask(n: String): String {
     val clean = n.trim()
@@ -181,7 +187,9 @@ fun leftText(days: Long): String = when {
     days == 0L -> tr("истекает сегодня")
     days < 60 -> tr("через ") + plural(days, tr("день"), tr("дня"), tr("дней"))
     days < 730 -> tr("через ") + plural(days / 30, tr("месяц"), tr("месяца"), tr("месяцев"))
-    else -> tr("ещё ") + plural(days / 365, tr("год"), tr("года"), tr("лет"))
+    // по-английски «2+ years», а не «more 2 years»
+    else -> if (I18n.lang == 1) "${days / 365}+ " + (if (days / 365 == 1L) "year" else "years")
+        else tr("ещё ") + plural(days / 365, tr("год"), tr("года"), tr("лет"))
 }
 
 fun docsCount(n: Int, note: Boolean) = if (note) plural(n.toLong(), tr("заметка"), tr("заметки"), tr("заметок")) else plural(n.toLong(), tr("документ"), tr("документа"), tr("документов"))

@@ -1183,3 +1183,44 @@ pub fn branch_b_fresh_install(
         std::path::Path::new(&files_dir),
     )
 }
+
+#[cfg(test)]
+mod keeper_concurrency_tests {
+    use super::DbHandle;
+    use std::sync::Arc;
+
+    /// keeper (SIGSEGV при сохранении страниц): одновременные сохранения страниц, миниатюры и чтение списка
+    /// из нескольких потоков на одном DbHandle — без порчи данных (каждая страница читается обратно целиком).
+    #[test]
+    fn concurrent_page_saves_on_one_handle() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = tmp.path().join("databases/librecrate.db");
+        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+        let h = Arc::new(DbHandle::create_encrypted(db.to_string_lossy().into(), (0..32).collect()).unwrap());
+        let base: String = tmp.path().to_string_lossy().into();
+        let threads: Vec<_> = (0..4u8)
+            .map(|t| {
+                let h = h.clone();
+                let base = base.clone();
+                std::thread::Builder::new()
+                    .stack_size(512 * 1024)
+                    .spawn(move || {
+                        for i in 0..15u8 {
+                            let id = format!("p-{t}-{i}");
+                            let data: Vec<u8> = (0..(40_000 + i as usize * 997)).map(|k| (k as u8) ^ t ^ i).collect();
+                            h.import_document(base.clone(), id.clone(), "p".into(), data.clone(), "image/jpeg".into(), "".into(), "".into(), None).unwrap();
+                            h.store_thumbnail(base.clone(), id.clone(), vec![0xff, 0xd8, t, i]).unwrap();
+                            let _ = h.list_documents().unwrap();
+                            assert_eq!(h.export_document_file(base.clone(), id.clone()).unwrap().unwrap(), data);
+                            assert_eq!(h.load_thumbnail(base.clone(), id).unwrap().unwrap(), vec![0xff, 0xd8, t, i]);
+                        }
+                    })
+                    .unwrap()
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(h.list_documents().unwrap().len(), 60);
+    }
+}

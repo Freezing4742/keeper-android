@@ -26,6 +26,7 @@ class DocumentImporter(
 ) {
     companion object {
         private const val TAG = "DocumentImporter"
+        private const val THUMB_SIDE = 480
     }
     sealed class ImportResult {
         data class Success(val document: Document) : ImportResult()
@@ -108,17 +109,19 @@ class DocumentImporter(
     private suspend fun processDocument(file: File, mimeType: String): DocumentContent {
         return try {
             when {
+                // keeper: миниатюра PDF — системным PdfRenderer (не mupdf в ядре), текст не извлекаем (поиск — по полям)
                 mimeType == "application/pdf" -> {
-                    val result = PdfDocumentProcessor().process(file, mimeType)
-                    DocumentContent(result.textContent, result.thumbnailData)
+                    val page = com.librecrate.app.keeper.Media.renderPdf(context, file.readBytes(), THUMB_SIDE, 1).firstOrNull()
+                    DocumentContent(null, page?.let { thumbJpeg(it) })
                 }
                 mimeType == "application/epub+zip" -> {
                     val result = EpubDocumentProcessor().process(file, mimeType)
                     DocumentContent(result.textContent, result.thumbnailData)
                 }
+                // keeper: миниатюра фото — средствами Android (ядро картинки при сохранении не декодирует)
                 mimeType.startsWith("image/") -> {
-                    val result = ImageProcessor().process(file, mimeType)
-                    DocumentContent(null, result.thumbnailBitmap?.toPngBytes())
+                    val bytes = file.readBytes()
+                    DocumentContent(null, com.librecrate.app.keeper.Media.decode(bytes, THUMB_SIDE * 2)?.let { thumbJpeg(it) })
                 }
                 mimeType == "application/vnd.comicbook+zip" -> {
                     val result = ComicProcessor().process(file, mimeType)
@@ -134,6 +137,14 @@ class DocumentImporter(
             ErrorLogger.logWarning(context, TAG, "Failed to process document", e)
             DocumentContent(null, null)
         }
+    }
+    /** keeper: миниатюра для списков — до THUMB_SIDE по длинной стороне, JPEG. */
+    private fun thumbJpeg(b: Bitmap): ByteArray {
+        val k = THUMB_SIDE.toFloat() / maxOf(b.width, b.height)
+        val t = if (k < 1f) Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true) else b
+        val out = ByteArrayOutputStream()
+        t.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        return out.toByteArray()
     }
     private fun Bitmap.toPngBytes(): ByteArray {
         val out = ByteArrayOutputStream()

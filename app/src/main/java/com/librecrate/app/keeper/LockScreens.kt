@@ -67,22 +67,37 @@ fun KField(
     placeholder: String = "", imeAction: ImeAction = ImeAction.Next, onDone: () -> Unit = {},
     /** Номера и коды: клавиатура в режиме без запоминания (как для пароля), текст виден. */
     secret: Boolean = false,
+    /** Маска ввода (дата, мм/гг): (старое, новое) → отформатированное. Курсор после вставленных знаков — в конце. */
+    mask: ((String, String) -> String)? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     var show by remember { mutableStateOf(false) }
+    // своё состояние с курсором: при быстром вводе курсор не остаётся перед вставленной маской точкой
+    var tfv by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length))) }
+    val shown = if (tfv.text == value) tfv else androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length))
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (label.isNotEmpty()) Text(label, style = txt(12, 800, Ink2))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Field).border(1.dp, Line, RoundedCornerShape(14.dp))
-                .padding(start = 14.dp, end = if (password) 6.dp else 14.dp),
+                .padding(start = 14.dp, end = if (password || trailing != null) 6.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.weight(1f).padding(vertical = if (multiline) 12.dp else 0.dp).height(if (multiline) 110.dp else 48.dp), contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart) {
                 if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, style = txt(15, 600, Ink2.copy(alpha = .55f)))
+                val kbType = when {
+                    password && (keyboard == KeyboardType.Number || keyboard == KeyboardType.NumberPassword) -> KeyboardType.NumberPassword
+                    password || (secret && keyboard == KeyboardType.Text) -> KeyboardType.Password
+                    else -> keyboard
+                }
                 BasicTextField(
-                    value, onChange, singleLine = !multiline, textStyle = txt(15, 700),
+                    shown, { n ->
+                        val m = mask?.invoke(shown.text, n.text) ?: n.text
+                        tfv = if (m == n.text) n else androidx.compose.ui.text.input.TextFieldValue(m, androidx.compose.ui.text.TextRange(m.length))
+                        if (m != value) onChange(m)
+                    }, singleLine = !multiline, textStyle = txt(15, 700),
                     visualTransformation = if (password && !show) PasswordVisualTransformation() else VisualTransformation.None,
                     // без автоисправления: клавиатура не должна учить ФИО и номера документов
-                    keyboardOptions = KeyboardOptions(keyboardType = if (password || secret) KeyboardType.Password else keyboard, imeAction = if (multiline) ImeAction.Default else imeAction, autoCorrect = false),
+                    keyboardOptions = KeyboardOptions(keyboardType = kbType, imeAction = if (multiline) ImeAction.Default else imeAction, autoCorrect = false),
                     keyboardActions = KeyboardActions(onDone = { onDone() }),
                     modifier = Modifier.fillMaxWidth().semantics { if (label.isNotEmpty()) contentDescription = label },
                 )
@@ -91,6 +106,7 @@ fun KField(
                 Modifier.size(48.dp).padding(4.dp).clip(RoundedCornerShape(12.dp)).background(Soft).clickable(onClickLabel = if (show) tr("Скрыть пароль") else tr("Показать пароль"), role = androidx.compose.ui.semantics.Role.Button) { show = !show },
                 contentAlignment = Alignment.Center,
             ) { Icon(Ic.eye, if (show) tr("Скрыть пароль") else tr("Показать пароль"), tint = if (show) Blue else Blue2, modifier = Modifier.size(20.dp)) }
+            trailing?.invoke()
         }
     }
 }

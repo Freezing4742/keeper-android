@@ -83,7 +83,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
 
     var catId by remember { mutableStateOf(draft?.catId ?: card?.categoryId ?: catIdArg ?: s.categories.firstOrNull()?.second?.id) }
     val def = s.categories.firstOrNull { it.second.id == catId }?.first ?: BASE_CATEGORIES.last()
-    val initialFields = remember { (card?.fields ?: emptyMap()).mapValues { (_, v) -> if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(v.trim())) showDate(v) else v } }
+    val initialFields = remember { (card?.fields ?: emptyMap()).mapValues { (_, v) -> if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(v.trim())) inputDate(v) else v } }
     val fields = remember { mutableStateOf(draft?.fields ?: initialFields) }
     var remind by remember { mutableStateOf(draft?.remind ?: card?.remindDays ?: -1) }
     val effRemind = if (remind < 0) def.defaultRemindDays else remind
@@ -125,8 +125,13 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
         onDispose { app.beforeLock.remove(hook); pending.forEach { Media.wipeFile(it.file) }; app.externalActivityOpen = false }
     }
 
+    var cameraAsk by remember { mutableStateOf(false) }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) camera = true else Toast.makeText(ctx, tr("Без доступа к камере можно добавить фото или PDF из файлов"), Toast.LENGTH_LONG).show()
+        if (ok) camera = true else {
+            // отказ запоминаем: камеру больше не запрашиваем сами, только по явному «Разрешить»
+            ctx.getSharedPreferences("keeper", android.content.Context.MODE_PRIVATE).edit().putBoolean("cameraDenied", true).apply()
+            Toast.makeText(ctx, tr("Без доступа к камере можно добавить фото или PDF из файлов"), Toast.LENGTH_LONG).show()
+        }
     }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         app.externalActivityOpen = false
@@ -145,6 +150,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     }
     fun openCamera() {
         if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) camera = true
+        else if (ctx.getSharedPreferences("keeper", android.content.Context.MODE_PRIVATE).getBoolean("cameraDenied", false)) cameraAsk = true
         else cameraPermission.launch(android.Manifest.permission.CAMERA)
     }
     LaunchedEffect(Unit) { if (startWith == "camera") openCamera() }
@@ -207,8 +213,12 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                 TopBar(if (card == null) (if (def.note) tr("Новая заметка") else tr("Новый документ")) else tr("Изменить"), ::leave)
                 if (card == null || s.categories.size > 1) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tr("КАТЕГОРИЯ"), style = txt(11, 800, Ink2))
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        s.categories.forEach { (d, c) ->
+                    val chipState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    val selIdx = s.categories.indexOfFirst { it.second.id == catId }
+                    // выбранная категория видна сразу (своя категория бывает в конце списка)
+                    LaunchedEffect(Unit) { if (selIdx > 0) chipState.scrollToItem(selIdx) }
+                    androidx.compose.foundation.lazy.LazyRow(state = chipState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(s.categories.size) { idx -> val (d, c) = s.categories[idx]
                             val on = c.id == catId
                             Row(
                                 Modifier.clip(RoundedCornerShape(14.dp)).background(if (on) Navy else Color.White)
@@ -247,7 +257,8 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                                 row.forEach { f ->
                                     val v = fields.value[f.key] ?: ""
                                     KField(f.label, v,
-                                        { nv -> fields.value = fields.value + (f.key to if (f.kind == FieldKind.DATE) dateMask(v, nv) else nv) },
+                                        { nv -> fields.value = fields.value + (f.key to nv) },
+                                        mask = if (f.kind == FieldKind.DATE) ::dateMask else null,
                                         Modifier.weight(1f),
                                         keyboard = when (f.kind) { FieldKind.DATE, FieldKind.NUMBER -> KeyboardType.Number; else -> KeyboardType.Text },
                                         multiline = f.kind == FieldKind.MULTILINE,
@@ -295,6 +306,22 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
             pending.remove(m); Media.wipeFile(m.file); pageMenu = null
         }
     }
+    if (cameraAsk) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { cameraAsk = false }, containerColor = Color.White,
+        title = { Text(tr("Нет доступа к камере"), style = head(18)) },
+        text = { Text(tr("Можно разрешить камеру или выбрать фото из галереи."), style = txt(14, 600, Ink2)) },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = {
+            cameraAsk = false
+            val act = ctx as? android.app.Activity
+            if (act != null && !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(act, android.Manifest.permission.CAMERA)) {
+                // система больше не показывает запрос — открыть настройки приложения
+                runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null))) }
+            } else cameraPermission.launch(android.Manifest.permission.CAMERA)
+        }) { Text(tr("Разрешить"), style = txt(15, 800, Blue2)) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = {
+            cameraAsk = false; app.externalActivityOpen = true; gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }) { Text(tr("Фото из галереи"), style = txt(15, 800, Blue2)) } },
+    )
     if (confirmLeave) ConfirmDialog(tr("Выйти без сохранения?"), tr("Изменения и новые страницы не сохранятся."), tr("Выйти"), { confirmLeave = false }) { confirmLeave = false; Draft.discard(ctx); nav.back() }
 }
 
@@ -386,7 +413,7 @@ private fun CropEditor(src: Bitmap, onCancel: () -> Unit, onDone: (Bitmap) -> Un
         }
         Text(tr("Перетащите углы к краям документа"), style = txt(13, 700, Color(0xFFB9C8EA)), modifier = Modifier.align(Alignment.CenterHorizontally))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GhostButton(tr("Без обрезки"), { onDone(bmp) }, Modifier.weight(1f), color = Color.White, borderColor = Color(0x55FFFFFF))
+            GhostButton(tr("Без обрезки"), { onDone(bmp) }, Modifier.weight(1f), color = Color.White, borderColor = Color(0x55FFFFFF), bg = Color(0x22FFFFFF))
             BigButton(tr("Готово"), { onDone(Media.crop(bmp, l, t, r, b)) }, Modifier.weight(1f), icon = Ic.crop)
         }
     }

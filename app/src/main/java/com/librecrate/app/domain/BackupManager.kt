@@ -27,7 +27,7 @@ class BackupManager(
         destination: File,
         vaultPassword: String,
         onProgress: (BackupProgress) -> Unit = {},
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = withContext(com.librecrate.app.data.vault.VaultDispatcher.dispatcher) {
         try {
             onProgress(BackupProgress("Preparing keys", 0.0f))
             encryptionManager.ensureParamsToml()
@@ -54,7 +54,7 @@ class BackupManager(
         source: File,
         vaultPassword: String,
         onProgress: (BackupProgress) -> Unit = {},
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = withContext(com.librecrate.app.data.vault.VaultDispatcher.dispatcher) {
         try {
             onProgress(BackupProgress("Decrypting backup", 0.10f))
             val vaultBytes = source.readBytes()
@@ -88,7 +88,7 @@ class BackupManager(
     }
 
     /** keeper: восстановить хранилище из файла копии (содержимое не проходит через память JVM). */
-    suspend fun restoreBackupFile(source: File, vaultPassword: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun restoreBackupFile(source: File, vaultPassword: String): Boolean = withContext(com.librecrate.app.data.vault.VaultDispatcher.dispatcher) {
         try {
             restoreBackupFileToDir(
                 source.absolutePath, vaultPassword,
@@ -101,7 +101,7 @@ class BackupManager(
     suspend fun exportBackupToUri(
         uri: Uri, vaultPassword: String,
         onProgress: (BackupProgress) -> Unit = {},
-    ): Boolean = withContext(NonCancellable + Dispatchers.IO) {
+    ): Boolean = withContext(NonCancellable + com.librecrate.app.data.vault.VaultDispatcher.dispatcher) {
         try {
             // keeper: согласованный снимок под замком ядра, временный файл — в keeper-tmp и затирается
             val tempFile = File(com.librecrate.app.keeper.Media.tmpDir(context), "backup_export_${System.currentTimeMillis()}.vault")
@@ -121,7 +121,7 @@ class BackupManager(
     suspend fun importBackupFromUri(
         uri: Uri, vaultPassword: String,
         onProgress: (BackupProgress) -> Unit = {},
-    ): Boolean = withContext(NonCancellable + Dispatchers.IO) {
+    ): Boolean = withContext(NonCancellable + com.librecrate.app.data.vault.VaultDispatcher.dispatcher) {
         try {
             val tempFile = File(context.cacheDir, "backup_import_${System.currentTimeMillis()}.vault")
             onProgress(BackupProgress("Reading backup file", 0.0f))

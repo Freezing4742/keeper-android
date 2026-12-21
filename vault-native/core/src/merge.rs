@@ -180,7 +180,7 @@ pub fn branch_a_merge(
                             crate::db::queries::add_document(current_conn, &conflict_doc)?;
                             copy_text_content(&backup_conn, current_conn, &conflict_doc.id)?;
                             stats.documents_conflicted += 1;
-                        } else if let Some(merged) = (doc.mime_type == KEEPER_CARD_MIME)
+                        } else if let Some(merged) = (doc.mime_type == KEEPER_CARD_MIME || doc.mime_type == KEEPER_CATFIELDS_MIME)
                             .then(|| keeper_merge_card(&existing.description, existing.modified_at, &doc.description, doc.modified_at))
                             .flatten()
                         {
@@ -417,6 +417,46 @@ mod tests {
         ).unwrap();
     }
 
+    fn insert_keeper_doc(conn: &rusqlite::Connection, id: &str, mime: &str, description: &str, modified: i64) {
+        conn.execute(
+            "INSERT INTO documents (id, title, file_name, mime_type, file_path, file_size, page_count, author, description, imported_at, last_opened_at, modified_at, is_favorite, is_conflict, current_page, content_hash)
+             VALUES (?1, 'k', 'k', ?2, ?3, 10, 0, '', ?4, 0, 0, ?5, 0, 0, 0, ?6)",
+            rusqlite::params![id, mime, format!("files/{id}"), description, modified, format!("hash-{id}")],
+        ).unwrap();
+    }
+
+    /// keeper 1.3: служебный документ «поля категории» сливается по полям через branch_a_merge,
+    /// а секреты карточки не попадают в индекс поиска.
+    #[test]
+    fn keeper_catfields_and_card_merge_through_branch_a() {
+        let mk = make_master_key();
+        let tmp = TempDir::new().unwrap();
+        let local_path = tmp.path().join("local.db");
+        let remote_path = tmp.path().join("remote.db");
+        let local = open_encrypted(local_path.to_str().unwrap(), &mk).unwrap();
+        create_all_tables(&local).unwrap();
+        let remote = open_encrypted(remote_path.to_str().unwrap(), &mk).unwrap();
+        create_all_tables(&remote).unwrap();
+        insert_keeper_doc(&local, "cf-c1", "application/x-keeper-catfields",
+            r#"{"v":1,"f":{"x.a":"{\"n\":\"Клуб\",\"k\":\"text\"}"},"ft":{"x.a":100}}"#, 100);
+        insert_keeper_doc(&remote, "cf-c1", "application/x-keeper-catfields",
+            r#"{"v":1,"f":{"x.b":"{\"n\":\"Код\",\"k\":\"secret\"}"},"ft":{"x.b":200}}"#, 200);
+        insert_keeper_doc(&local, "card1", "application/x-keeper-card",
+            r#"{"v":1,"f":{"bank":"Ривер"},"ft":{"bank":100}}"#, 100);
+        insert_keeper_doc(&remote, "card1", "application/x-keeper-card",
+            r#"{"v":1,"f":{"bank":"Ривер","s.cvv":"321"},"ft":{"bank":100,"s.cvv":200}}"#, 200);
+        drop(remote);
+
+        let stats = branch_a_merge(remote_path.to_str().unwrap(), &mk, &local, &[], None, None, tmp.path()).unwrap();
+        assert_eq!(stats.documents_updated, 2);
+        let cf: String = local.query_row("SELECT description FROM documents WHERE id='cf-c1'", [], |r| r.get(0)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&cf).unwrap();
+        assert!(v["f"].get("x.a").is_some() && v["f"].get("x.b").is_some(), "оба своих поля категории сохранились: {cf}");
+        let text: Option<String> = local.query_row("SELECT text_content FROM documents WHERE id='card1'", [], |r| r.get(0)).unwrap();
+        let text = text.unwrap_or_default();
+        assert!(text.contains("Ривер") && !text.contains("321"), "секрет не в поиске: {text}");
+    }
+
     #[test]
     fn test_branch_b_fresh_install() {
         let master_key = make_master_key();
@@ -608,6 +648,14 @@ mod tests {
 
 /// keeper: служебный документ-карточка «Хранителя» (поля — JSON в description).
 const KEEPER_CARD_MIME: &str = "application/x-keeper-card";
+/// keeper (1.3): свои поля категории — тот же JSON {"f","ft"}, сливается по полям так же, как карточка.
+const KEEPER_CATFIELDS_MIME: &str = "application/x-keeper-catfields";
+
+/// keeper (1.3): ключи, которые не попадают в текст поиска: секретные значения ("s." — CVV, PIN, пароли,
+/// фразы восстановления) и служебные описания своих полей ("~x.<id>").
+pub(crate) fn keeper_searchable(key: &str) -> bool {
+    !(key.starts_with("s.") || key.starts_with('~'))
+}
 
 pub(crate) struct MergedCard {
     pub json: String,
@@ -648,7 +696,12 @@ pub(crate) fn keeper_merge_card(local: &str, local_mod: i64, remote: &str, remot
     }
     let base = if remote_mod > local_mod { ro } else { lo };
     let mut out = base.clone();
-    let search = f.values().filter_map(|v| v.as_str()).collect::<Vec<_>>().join("\n");
+    let search = f
+        .iter()
+        .filter(|(k, _)| keeper_searchable(k))
+        .filter_map(|(_, v)| v.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
     out.insert("f".into(), Value::Object(f));
     out.insert("ft".into(), Value::Object(ft));
     Some(MergedCard { json: Value::Object(out).to_string(), search })
@@ -679,6 +732,50 @@ mod keeper_card_tests {
         let m = keeper_merge_card(local, 100, remote, 200).unwrap();
         let v: serde_json::Value = serde_json::from_str(&m.json).unwrap();
         assert!(v["f"].get("note").is_none());
+    }
+
+    #[test]
+    fn secrets_and_descriptors_not_searchable() {
+        let local = r#"{"f":{"bank":"Ривер","s.cvv":"123","s.pin":"4071","x.a1":"шкаф 7","~x.a1":"{\"n\":\"Шкаф\",\"k\":\"text\"}","s.x.b2":"9999"},"ft":{}}"#;
+        let m = keeper_merge_card(local, 1, r#"{"f":{},"ft":{}}"#, 0).unwrap();
+        assert!(m.search.contains("Ривер"));
+        assert!(m.search.contains("шкаф 7"));
+        assert!(!m.search.contains("123"));
+        assert!(!m.search.contains("4071"));
+        assert!(!m.search.contains("9999"));
+        assert!(!m.search.contains("Шкаф"));
+        // но сами секреты и описания полей в карточке сохраняются
+        let v: serde_json::Value = serde_json::from_str(&m.json).unwrap();
+        assert_eq!(v["f"]["s.cvv"], "123");
+        assert_eq!(v["f"]["~x.a1"], "{\"n\":\"Шкаф\",\"k\":\"text\"}");
+    }
+
+    #[test]
+    fn secret_cleared_on_other_device_wins_by_time() {
+        let local = r#"{"f":{"s.pass":"old"},"ft":{"s.pass":100}}"#;
+        let remote = r#"{"f":{},"ft":{"s.pass":200}}"#;
+        let m = keeper_merge_card(local, 100, remote, 200).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&m.json).unwrap();
+        assert!(v["f"].get("s.pass").is_none());
+    }
+
+    /// Свои поля категории: на одном телефоне добавили поле «Клуб», на другом — «Код двери» и порядок;
+    /// после слияния есть оба поля, порядок — от более поздней правки, удалённое поле не возвращается.
+    #[test]
+    fn catfields_merge_per_field() {
+        let a = r#"{"v":1,"f":{"x.club":"{\"n\":\"Клуб\",\"k\":\"text\"}","x.old":"{\"n\":\"Старое\",\"k\":\"text\"}","order":"[\"owner\",\"x.club\"]"},"ft":{"x.club":300,"x.old":100,"order":300}}"#;
+        let b = r#"{"v":1,"f":{"x.door":"{\"n\":\"Код двери\",\"k\":\"secret\"}","order":"[\"x.door\",\"owner\"]","remind":"30"},"ft":{"x.door":400,"x.old":350,"order":400,"remind":400}}"#;
+        let m = keeper_merge_card(a, 300, b, 400).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&m.json).unwrap();
+        assert!(v["f"].get("x.club").is_some());
+        assert!(v["f"].get("x.door").is_some());
+        assert!(v["f"].get("x.old").is_none(), "удалённое на другом телефоне поле не возвращается");
+        assert_eq!(v["f"]["order"], "[\"x.door\",\"owner\"]");
+        assert_eq!(v["f"]["remind"], "30");
+        // слияние симметрично
+        let m2 = keeper_merge_card(b, 400, a, 300).unwrap();
+        let v2: serde_json::Value = serde_json::from_str(&m2.json).unwrap();
+        assert_eq!(v["f"], v2["f"]);
     }
 
     #[test]

@@ -81,7 +81,7 @@ fun CategoryScreen(nav: Navigator, catId: String) {
                 }
             }
             if (!def.note && expired > 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(trf("Все · {0}", all.size), tr("Действуют"), trf("Истёкшие · {0}", expired)).forEachIndexed { i, t ->
+                listOf(trf("Все · {0}", all.size), trf("Действуют · {0}", all.size - expired), trf("Истёкшие · {0}", expired)).forEachIndexed { i, t ->
                     val on = filter == i
                     Text(t, style = txt(13, if (on) 800 else 700, if (on) Color.White else Navy), modifier = Modifier.clip(RoundedCornerShape(14.dp))
                         .background(if (on) Navy else Color.White).then(if (on) Modifier else Modifier.border(1.dp, Line, RoundedCornerShape(14.dp)))
@@ -112,6 +112,9 @@ fun CategoryScreen(nav: Navigator, catId: String) {
         if (all.isEmpty()) scope.launch { if (app.keeperStore.deleteCategory(col, s.cards)) nav.back() else Toast.makeText(ctx, tr("Не удалось удалить"), Toast.LENGTH_SHORT).show() }
     }
 }
+
+/** «Скопировать: заметка» — подпись кнопки копирования (не «Скопировать Заметка»). */
+fun copyLabel(label: String) = trf("Скопировать: {0}", if (I18n.lang == 2) label else label.lowercase())
 
 /** Копирование номера: помечаем как секретное, чтобы Android не показывал содержимое во всплывашке (13+). */
 fun copySecret(ctx: Context, label: String, value: String) {
@@ -158,7 +161,7 @@ fun CardScreen(nav: Navigator, cardId: String) {
                 val first = card.pages.first()
                 Box(Modifier.fillMaxWidth().height(220.dp).shadow(14.dp, RoundedCornerShape(22.dp), spotColor = Blue).clip(RoundedCornerShape(22.dp))
                     .clickable(onClickLabel = tr("Открыть на весь экран")) { nav.go(Route.Viewer(card.id, 0)) }) {
-                    PageThumb(card.pages.firstOrNull { !it.isPdf }?.doc?.id ?: first.doc.id, def.style, if (first.isPdf) "note" else def.icon, Modifier.fillMaxSize(), 22.dp)
+                    PagePreview(first, def.style, if (first.isPdf) "note" else def.icon, Modifier.fillMaxSize(), 22.dp)
                     Text(trf("1 / {0} · увеличить ⤢", card.pages.size), style = txt(12, 800, Color.White), modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
                         .clip(RoundedCornerShape(999.dp)).background(Color(0x990F1F47)).padding(horizontal = 10.dp, vertical = 5.dp))
                 }
@@ -169,7 +172,7 @@ fun CardScreen(nav: Navigator, cardId: String) {
                             .padding(horizontal = 14.dp, vertical = 14.dp))
                     }
                     Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .5f)).border(2.dp, Line2, RoundedCornerShape(14.dp))
-                        .clickable(onClickLabel = tr("Добавить страницу")) { nav.go(Route.Edit(card.id, card.categoryId, "camera")) }, contentAlignment = Alignment.Center) {
+                        .clickable(onClickLabel = tr("Добавить страницу")) { nav.go(Route.Edit(card.id, card.categoryId)) }, contentAlignment = Alignment.Center) {
                         Icon(Ic.plus, tr("Добавить страницу"), tint = Blue2, modifier = Modifier.size(20.dp))
                     }
                 }
@@ -191,9 +194,9 @@ fun CardScreen(nav: Navigator, cardId: String) {
                                     if (d < 0) Color(0xFF3E4C66) else if (card.isExpiringSoon) Color(0xFF8A4300) else Green) }
                             }
                             if (f.key in setOf("number", "vin", "plate", "owner_lat") || f.kind == FieldKind.MULTILINE) Box(
-                                Modifier.size(48.dp).padding(5.dp).clip(RoundedCornerShape(10.dp)).background(Soft).clickable(onClickLabel = trf("Скопировать {0}", f.label), role = androidx.compose.ui.semantics.Role.Button) { copySecret(ctx, f.label, v) },
+                                Modifier.size(48.dp).padding(5.dp).clip(RoundedCornerShape(10.dp)).background(Soft).clickable(onClickLabel = copyLabel(f.label), role = androidx.compose.ui.semantics.Role.Button) { copySecret(ctx, f.label, v) },
                                 contentAlignment = Alignment.Center,
-                            ) { Icon(Ic.copy, trf("Скопировать {0}", f.label), tint = Blue2, modifier = Modifier.size(16.dp)) }
+                            ) { Icon(Ic.copy, copyLabel(f.label), tint = Blue2, modifier = Modifier.size(16.dp)) }
                         }
                         if (i < shown.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(Line.copy(alpha = .6f)))
                     }
@@ -206,7 +209,7 @@ fun CardScreen(nav: Navigator, cardId: String) {
                 }
             }
             if (card.pages.isNotEmpty()) BigButton(tr("Показать крупно"), { nav.go(Route.Viewer(card.id, 0)) }, Modifier.fillMaxWidth())
-            else GhostButton(tr("Добавить фото или PDF"), { nav.go(Route.Edit(card.id, card.categoryId, "camera")) }, Modifier.fillMaxWidth())
+            else GhostButton(tr("Добавить фото или PDF"), { nav.go(Route.Edit(card.id, card.categoryId)) }, Modifier.fillMaxWidth())
         }
     }
     if (del) ConfirmDialog(tr("Удалить документ?"), trf("«{0}» и все его страницы будут удалены на всех устройствах.", card.title), tr("Удалить"), { del = false }) {

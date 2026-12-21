@@ -111,7 +111,7 @@ fun SettingsScreen(nav: Navigator) {
                         }
                     }
                     Divider()
-                    ToggleRow(tr("Разрешить снимки экрана"), shots, tr("Выключено — экран не попадёт в скриншоты и список приложений")) {
+                    ToggleRow(tr("Разрешить снимки экрана"), shots, if (shots) tr("Включено — экран виден в скриншотах и списке приложений") else tr("Выключено — экран не попадёт в скриншоты и список приложений")) {
                         shots = it; AppPreferencesStore.setScreenshotsEnabled(ctx, it)
                         (ctx as? android.app.Activity)?.window?.let { w ->
                             if (it) w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else w.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)

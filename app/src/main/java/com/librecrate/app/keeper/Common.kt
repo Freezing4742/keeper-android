@@ -36,6 +36,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.drawWithContent
 import com.librecrate.app.LibreCrateApplication
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,7 +45,35 @@ import kotlinx.coroutines.withContext
 /** Миниатюры страниц — только в памяти (на диск расшифрованное не пишем). */
 object Thumbs {
     val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
-    fun clear() = cache.evictAll()
+    /** Крупные превью страниц для экрана документа (из самой страницы, не из миниатюры — чётко). */
+    val big = object : LruCache<String, Bitmap>(40 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
+    fun clear() { cache.evictAll(); big.evictAll() }
+}
+
+/** Превью страницы на экране документа: из самой страницы (чётко), целиком, без обрезки сверху. */
+@Composable
+fun PagePreview(page: Page, catStyle: CatStyle, iconKey: String, modifier: Modifier, radius: Dp = 22.dp) {
+    val ctx = LocalContext.current
+    val app = ctx.applicationContext as LibreCrateApplication
+    val key = page.doc.id
+    var bmp by remember(key) { mutableStateOf(Thumbs.big.get(key)) }
+    LaunchedEffect(key) {
+        if (bmp == null) {
+            val bytes = app.keeperStore.pageBytes(page)
+            bmp = withContext(Dispatchers.IO) {
+                bytes?.let { b ->
+                    try {
+                        if (page.isPdf) Media.renderPdf(ctx, b, 1400, 1).firstOrNull() else Media.decode(b, 1800)
+                    } finally { b.fill(0) }
+                }?.also { Thumbs.big.put(key, it) }
+            }
+        }
+    }
+    Box(modifier.clip(RoundedCornerShape(radius)).background(catStyle.bg), contentAlignment = Alignment.Center) {
+        val b = bmp
+        if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        else PageThumb(key, catStyle, iconKey, Modifier.fillMaxSize(), radius)
+    }
 }
 
 @Composable
@@ -125,8 +155,29 @@ fun TopBar(title: String, onBack: () -> Unit, sub: String? = null, actions: @Com
         SquareButton(Ic.back, tr("Назад"), onBack)
         Column(Modifier.weight(1f)) {
             if (sub != null) Text(sub.uppercase(), style = txt(11, 800, Blue2))
-            Text(title, style = head(if (title.length > 16) 18 else 21), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            FitText(title, head(if (title.length > 16) 18 else 21), maxLines = 1, minSize = 15)
         }
         actions()
     }
+}
+
+/**
+ * Текст, который не рвёт слова посередине («Документ/ы», «Загранпаспорт/а») и не обрезается: если слово не
+ * влезает в строку или текст не помещается в maxLines — шрифт уменьшается по 1 sp до minSize.
+ */
+@Composable
+fun FitText(text: String, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier, maxLines: Int = 2, minSize: Int = 10) {
+    var size by remember(text, style) { mutableStateOf(style.fontSize) }
+    var ready by remember(text, style) { mutableStateOf(false) }
+    Text(
+        text, style = style.copy(fontSize = size), maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+        modifier = modifier.drawWithContent { if (ready) drawContent() },
+        onTextLayout = { r ->
+            val midWord = (0 until r.lineCount - 1).any { i ->
+                val e = r.getLineEnd(i)
+                e in 1 until text.length && !text[e - 1].isWhitespace() && text[e - 1] != '-' && text[e - 1] != '/' && !text[e].isWhitespace()
+            }
+            if ((midWord || r.hasVisualOverflow) && size.value > minSize) size = (size.value - 1).sp else ready = true
+        },
+    )
 }

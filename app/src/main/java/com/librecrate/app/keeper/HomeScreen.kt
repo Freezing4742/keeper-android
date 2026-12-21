@@ -70,7 +70,7 @@ fun HomeScreen(nav: Navigator) {
         Column(Modifier.fillMaxSize()) {
             Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(tr("Документы"), style = head(26), modifier = Modifier.weight(1f))
+                    FitText(tr("Документы"), head(26), Modifier.weight(1f), maxLines = 1, minSize = 16)
                     val chip = when {
                         !sync.connected -> tr("MEGA выкл.")
                         sync.busy -> "MEGA · …"
@@ -163,7 +163,7 @@ fun HomeScreen(nav: Navigator) {
                             Icon(Icons.of(def.icon), null, tint = def.style.fg, modifier = Modifier.size(22.dp))
                         }
                         Column {
-                            Text(def.name, style = txt(13, 800), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            FitText(def.name, txt(13, 800), maxLines = 2, minSize = 10)
                             Text(docsCount(n, def.note), style = txt(12, 700, Ink2))
                         }
                     }

@@ -36,7 +36,6 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -93,10 +92,11 @@ val BlueBrush get() = Brush.linearGradient(listOf(Color(P.grad), Color(P.deep)))
 fun paletteBrush(p: Palette) = Brush.linearGradient(listOf(Color(p.grad), Color(p.deep)))
 val OrangeBrush = Brush.linearGradient(listOf(Color(0xFFF08A2C), Color(0xFFC45A00)))
 
-@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
-private fun vf(id: Int, w: Int) = Font(id, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
-val Unbounded = FontFamily(vf(R.font.unbounded, 500), vf(R.font.unbounded, 700), vf(R.font.unbounded, 800))
-val Manrope = FontFamily(vf(R.font.manrope, 500), vf(R.font.manrope, 600), vf(R.font.manrope, 700), vf(R.font.manrope, 800))
+// Статические начертания (по файлу на толщину), а не один вариативный файл с осью wght: у вариативного шрифта
+// Android кэширует Typeface по id ресурса, и толщина между запусками «плавала» (то тонкий, то жирный).
+val Unbounded = FontFamily(Font(R.font.unbounded_800, FontWeight(800)))
+val Manrope = FontFamily(Font(R.font.manrope_500, FontWeight(500)), Font(R.font.manrope_600, FontWeight(600)),
+    Font(R.font.manrope_700, FontWeight(700)), Font(R.font.manrope_800, FontWeight(800)))
 
 @Composable
 fun KeeperTheme(content: @Composable () -> Unit) {
@@ -182,9 +182,9 @@ fun BigButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
 }
 
 @Composable
-fun GhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color = Blue2, borderColor: Color = Line, height: Dp = 56.dp) {
+fun GhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color = Blue2, borderColor: Color = Line, height: Dp = 56.dp, bg: Color = Color.White) {
     Box(
-        modifier.height(height).clip(RoundedCornerShape(18.dp)).background(Color.White).border(1.dp, borderColor, RoundedCornerShape(18.dp))
+        modifier.height(height).clip(RoundedCornerShape(18.dp)).background(bg).border(1.dp, borderColor, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) { Text(text, style = txt(14, 800, color)) }

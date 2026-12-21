@@ -30,7 +30,7 @@ class VaultRepository(private val context: Context) {
     val encryptionDir: File get() = File(context.filesDir, "encryption")
     val databaseDir: File get() = context.getDatabasePath("librecrate.db").parentFile
         ?: File(context.filesDir, "databases")
-    suspend fun open(masterKey: ByteArray): Boolean = withContext(Dispatchers.IO) {
+    suspend fun open(masterKey: ByteArray): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             val dbPath = context.getDatabasePath("librecrate.db").absolutePath
             File(dbPath).parentFile?.mkdirs()
@@ -42,7 +42,7 @@ class VaultRepository(private val context: Context) {
             false
         }
     }
-    suspend fun reopen(masterKey: ByteArray): Boolean = withContext(Dispatchers.IO) {
+    suspend fun reopen(masterKey: ByteArray): Boolean = withContext(VaultDispatcher.dispatcher) {
         close()
         open(masterKey)
     }
@@ -58,7 +58,7 @@ class VaultRepository(private val context: Context) {
     // -----------------------------------------------------------------------
     // Documents
     // -----------------------------------------------------------------------
-    suspend fun listDocuments(): List<Document> = withContext(Dispatchers.IO) {
+    suspend fun listDocuments(): List<Document> = withContext(VaultDispatcher.dispatcher) {
         val h = handle ?: return@withContext emptyList()
         h.listDocuments().map { it.toUiModel() }
     }
@@ -68,18 +68,18 @@ class VaultRepository(private val context: Context) {
         collectionId: String? = null,
         favoriteOnly: Boolean = false,
         tagId: String? = null,
-    ): List<Document> = withContext(Dispatchers.IO) {
+    ): List<Document> = withContext(VaultDispatcher.dispatcher) {
         val h = handle ?: return@withContext emptyList()
         h.listDocumentsFiltered(limit, offset, collectionId, favoriteOnly, tagId)
             .map { it.toUiModel() }
     }
-    suspend fun getDocument(id: String): Document? = withContext(Dispatchers.IO) {
+    suspend fun getDocument(id: String): Document? = withContext(VaultDispatcher.dispatcher) {
         handle?.getDocument(id)?.toUiModel()
     }
-    suspend fun findDocumentByHash(hash: String): Document? = withContext(Dispatchers.IO) {
+    suspend fun findDocumentByHash(hash: String): Document? = withContext(VaultDispatcher.dispatcher) {
         handle?.findDocumentByHash(hash)?.toUiModel()
     }
-    suspend fun addDocument(doc: Document): Boolean = withContext(Dispatchers.IO) {
+    suspend fun addDocument(doc: Document): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.addDocument(doc.toFfi())
             refreshAll()
@@ -88,7 +88,7 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logException(context, TAG, "addDocument failed", e); false
         }
     }
-    suspend fun addDocumentFull(doc: Document, textContent: String?): Boolean = withContext(Dispatchers.IO) {
+    suspend fun addDocumentFull(doc: Document, textContent: String?): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.addDocumentFull(doc.toFfi(), textContent)
             refreshAll()
@@ -97,18 +97,18 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logException(context, TAG, "addDocumentFull failed", e); false
         }
     }
-    suspend fun deleteDocument(id: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun deleteDocument(id: String): Boolean = withContext(VaultDispatcher.dispatcher) {
         val deleted = handle?.deleteDocument(id) ?: false
         if (deleted) refreshAll()
         deleted
     }
-    suspend fun documentCount(): Int = withContext(Dispatchers.IO) {
+    suspend fun documentCount(): Int = withContext(VaultDispatcher.dispatcher) {
         listDocuments().size
     }
-    suspend fun listCollections(): List<Collection> = withContext(Dispatchers.IO) {
+    suspend fun listCollections(): List<Collection> = withContext(VaultDispatcher.dispatcher) {
         handle?.listCollections()?.map { it.toUiModel() } ?: emptyList()
     }
-    suspend fun listTags(): List<Tag> = withContext(Dispatchers.IO) {
+    suspend fun listTags(): List<Tag> = withContext(VaultDispatcher.dispatcher) {
         handle?.listTags()?.map { it.toUiModel() } ?: emptyList()
     }
     // -----------------------------------------------------------------------
@@ -116,7 +116,7 @@ class VaultRepository(private val context: Context) {
     // -----------------------------------------------------------------------
     suspend fun updateDocument(
         id: String, title: String, isFavorite: Boolean,
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             val result = handle?.updateDocument(id, title, isFavorite) ?: false
             if (result) refreshAll()
@@ -129,7 +129,7 @@ class VaultRepository(private val context: Context) {
         id: String, title: String, author: String, description: String,
         collectionId: String?, isFavorite: Boolean, isConflict: Boolean,
         conflictWith: String?, currentPage: Int, readingPosition: String?,
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             val result = handle?.updateDocumentFull(
                 id, title, author, description, collectionId,
@@ -141,14 +141,14 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logException(context, TAG, "updateDocumentFull failed", e); false
         }
     }
-    suspend fun setReadingPosition(id: String, position: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun setReadingPosition(id: String, position: String): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.setReadingPosition(id, position) ?: false
         } catch (e: Exception) {
             ErrorLogger.logException(context, TAG, "setReadingPosition failed", e); false
         }
     }
-    suspend fun setCurrentPage(id: String, page: Int): Boolean = withContext(Dispatchers.IO) {
+    suspend fun setCurrentPage(id: String, page: Int): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.setCurrentPage(id, page) ?: false
         } catch (e: Exception) {
@@ -158,7 +158,7 @@ class VaultRepository(private val context: Context) {
     // -----------------------------------------------------------------------
     // Collections
     // -----------------------------------------------------------------------
-    suspend fun addCollection(collection: Collection): Boolean = withContext(Dispatchers.IO) {
+    suspend fun addCollection(collection: Collection): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.addCollection(collection.toFfi())
             refreshAll(); true
@@ -166,19 +166,19 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logException(context, TAG, "addCollection failed", e); false
         }
     }
-    suspend fun getCollection(id: String): Collection? = withContext(Dispatchers.IO) {
+    suspend fun getCollection(id: String): Collection? = withContext(VaultDispatcher.dispatcher) {
         handle?.getCollection(id)?.toUiModel()
     }
     suspend fun updateCollection(
         id: String, name: String, icon: String, sortOrder: Int, parentId: String?,
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.updateCollection(id, name, icon, sortOrder, parentId) ?: false
         } catch (e: Exception) {
             ErrorLogger.logException(context, TAG, "updateCollection failed", e); false
         }
     }
-    suspend fun deleteCollection(id: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun deleteCollection(id: String): Boolean = withContext(VaultDispatcher.dispatcher) {
         val deleted = handle?.deleteCollection(id) ?: false
         if (deleted) refreshAll()
         deleted
@@ -186,7 +186,7 @@ class VaultRepository(private val context: Context) {
     // -----------------------------------------------------------------------
     // Tags
     // -----------------------------------------------------------------------
-    suspend fun addTag(tag: Tag): Boolean = withContext(Dispatchers.IO) {
+    suspend fun addTag(tag: Tag): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.addTag(tag.toFfi())
             refreshAll(); true
@@ -194,19 +194,19 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logException(context, TAG, "addTag failed", e); false
         }
     }
-    suspend fun updateTag(id: String, name: String, color: Long): Boolean = withContext(Dispatchers.IO) {
+    suspend fun updateTag(id: String, name: String, color: Long): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.updateTag(id, name, color) ?: false
         } catch (e: Exception) {
             ErrorLogger.logException(context, TAG, "updateTag failed", e); false
         }
     }
-    suspend fun deleteTag(id: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun deleteTag(id: String): Boolean = withContext(VaultDispatcher.dispatcher) {
         val deleted = handle?.deleteTag(id) ?: false
         if (deleted) refreshAll()
         deleted
     }
-    suspend fun linkDocumentTag(documentId: String, tagId: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun linkDocumentTag(documentId: String, tagId: String): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.linkDocumentTag(documentId, tagId)
             true
@@ -214,35 +214,35 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logException(context, TAG, "linkDocumentTag failed", e); false
         }
     }
-    suspend fun unlinkDocumentTag(documentId: String, tagId: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun unlinkDocumentTag(documentId: String, tagId: String): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.unlinkDocumentTag(documentId, tagId) ?: false
         } catch (e: Exception) {
             ErrorLogger.logException(context, TAG, "unlinkDocumentTag failed", e); false
         }
     }
-    suspend fun getTagsForDocument(documentId: String): List<Tag> = withContext(Dispatchers.IO) {
+    suspend fun getTagsForDocument(documentId: String): List<Tag> = withContext(VaultDispatcher.dispatcher) {
         handle?.getTagsForDocument(documentId)?.map { it.toUiModel() } ?: emptyList()
     }
-    suspend fun getDocumentsForTag(tagId: String): List<Document> = withContext(Dispatchers.IO) {
+    suspend fun getDocumentsForTag(tagId: String): List<Document> = withContext(VaultDispatcher.dispatcher) {
         handle?.getDocumentsForTag(tagId)?.map { it.toUiModel() } ?: emptyList()
     }
     // -----------------------------------------------------------------------
     // Search
     // -----------------------------------------------------------------------
-    suspend fun searchDocuments(query: String): List<FtsResult> = withContext(Dispatchers.IO) {
+    suspend fun searchDocuments(query: String): List<FtsResult> = withContext(VaultDispatcher.dispatcher) {
         handle?.searchDocuments(query) ?: emptyList()
     }
-    suspend fun searchDocumentsWithSnippet(query: String): List<FtsSnippetResult> = withContext(Dispatchers.IO) {
+    suspend fun searchDocumentsWithSnippet(query: String): List<FtsSnippetResult> = withContext(VaultDispatcher.dispatcher) {
         handle?.searchDocumentsWithSnippet(query) ?: emptyList()
     }
-    suspend fun searchDocumentsWithAllMatches(query: String): List<MultiMatchResult> = withContext(Dispatchers.IO) {
+    suspend fun searchDocumentsWithAllMatches(query: String): List<MultiMatchResult> = withContext(VaultDispatcher.dispatcher) {
         handle?.searchDocumentsWithAllMatches(query) ?: emptyList()
     }
-    suspend fun searchInDocument(documentId: String, query: String): List<FtsSnippetResult> = withContext(Dispatchers.IO) {
+    suspend fun searchInDocument(documentId: String, query: String): List<FtsSnippetResult> = withContext(VaultDispatcher.dispatcher) {
         handle?.searchInDocument(documentId, query) ?: emptyList()
     }
-    suspend fun rebuildFtsIndex(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun rebuildFtsIndex(): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.rebuildFtsIndex()
             true
@@ -257,7 +257,7 @@ class VaultRepository(private val context: Context) {
         id: String, title: String, fileData: ByteArray,
         mimeType: String, author: String, description: String,
         textContent: String?,
-    ): String? = withContext(Dispatchers.IO) {
+    ): String? = withContext(VaultDispatcher.dispatcher) {
         try {
             val result = handle?.importDocument(
                 context.filesDir.absolutePath, id, title, fileData,
@@ -269,14 +269,14 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logException(context, TAG, "importDocument failed", e); null
         }
     }
-    suspend fun exportDocumentFile(id: String): ByteArray? = withContext(Dispatchers.IO) {
+    suspend fun exportDocumentFile(id: String): ByteArray? = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.exportDocumentFile(context.filesDir.absolutePath, id)
         } catch (e: Exception) {
             ErrorLogger.logException(context, TAG, "exportDocumentFile failed", e); null
         }
     }
-    suspend fun deleteDocumentFull(id: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun deleteDocumentFull(id: String): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             val deleted = handle?.deleteDocumentFull(context.filesDir.absolutePath, id) ?: false
             if (deleted) refreshAll()
@@ -285,7 +285,7 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logException(context, TAG, "deleteDocumentFull failed", e); false
         }
     }
-    suspend fun storeThumbnail(id: String, data: ByteArray): Boolean = withContext(Dispatchers.IO) {
+    suspend fun storeThumbnail(id: String, data: ByteArray): Boolean = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.storeThumbnail(context.filesDir.absolutePath, id, data)
             true
@@ -293,7 +293,7 @@ class VaultRepository(private val context: Context) {
             ErrorLogger.logException(context, TAG, "storeThumbnail failed", e); false
         }
     }
-    suspend fun loadThumbnail(id: String): ByteArray? = withContext(Dispatchers.IO) {
+    suspend fun loadThumbnail(id: String): ByteArray? = withContext(VaultDispatcher.dispatcher) {
         try {
             handle?.loadThumbnail(context.filesDir.absolutePath, id)
         } catch (e: Exception) {
@@ -303,10 +303,10 @@ class VaultRepository(private val context: Context) {
     // -----------------------------------------------------------------------
     // Schema version
     // -----------------------------------------------------------------------
-    suspend fun getSchemaVersion(): Long = withContext(Dispatchers.IO) {
+    suspend fun getSchemaVersion(): Long = withContext(VaultDispatcher.dispatcher) {
         handle?.getSchemaVersion() ?: 0
     }
-    suspend fun setSchemaVersion(version: Long) = withContext(Dispatchers.IO) {
+    suspend fun setSchemaVersion(version: Long) = withContext(VaultDispatcher.dispatcher) {
         handle?.setSchemaVersion(version)
     }
     // -----------------------------------------------------------------------
@@ -314,9 +314,9 @@ class VaultRepository(private val context: Context) {
     // -----------------------------------------------------------------------
     fun isOpen(): Boolean = handle != null
     /** keeper: перечитать списки после правок, которые сами их не обновляют (updateCollection). */
-    suspend fun refresh() = withContext(Dispatchers.IO) { if (handle != null) refreshAll() }
+    suspend fun refresh() = withContext(VaultDispatcher.dispatcher) { if (handle != null) refreshAll() }
     suspend fun mergeBackup(backupData: ByteArray, backupPassword: String): MergeStats? =
-        withContext(Dispatchers.IO) {
+        withContext(VaultDispatcher.dispatcher) {
             try {
                 val stats = handle?.mergeBackup(
                     context.filesDir.absolutePath,
@@ -330,7 +330,7 @@ class VaultRepository(private val context: Context) {
             }
         }
     /** keeper: снять согласованную копию прямо в файл (под замком ядра). Возвращает размер или null. */
-    suspend fun exportBackupFile(out: java.io.File, password: String): Long? = withContext(Dispatchers.IO) {
+    suspend fun exportBackupFile(out: java.io.File, password: String): Long? = withContext(VaultDispatcher.dispatcher) {
         val h = handle ?: return@withContext null
         try {
             h.exportBackupFile(encryptionDir.absolutePath, databaseDir.absolutePath, filesDir.absolutePath, password, out.absolutePath).toLong()
@@ -345,7 +345,7 @@ class VaultRepository(private val context: Context) {
     }
 
     /** keeper: слить копию из файла; различает «не тот пароль» и прочие сбои. */
-    suspend fun mergeBackupFile(f: java.io.File, password: String): MergeOutcome = withContext(Dispatchers.IO) {
+    suspend fun mergeBackupFile(f: java.io.File, password: String): MergeOutcome = withContext(VaultDispatcher.dispatcher) {
         val h = handle ?: return@withContext MergeOutcome.Failed(tr("хранилище заблокировано"))
         try {
             val st = h.mergeBackupFile(context.filesDir.absolutePath, f.absolutePath, password)
@@ -365,10 +365,10 @@ class VaultRepository(private val context: Context) {
         _collections.value = listCollectionsInternal()
         _tags.value = listTagsInternal()
     }
-    private suspend fun listCollectionsInternal(): List<Collection> = withContext(Dispatchers.IO) {
+    private suspend fun listCollectionsInternal(): List<Collection> = withContext(VaultDispatcher.dispatcher) {
         handle?.listCollections()?.map { it.toUiModel() } ?: emptyList()
     }
-    private suspend fun listTagsInternal(): List<Tag> = withContext(Dispatchers.IO) {
+    private suspend fun listTagsInternal(): List<Tag> = withContext(VaultDispatcher.dispatcher) {
         handle?.listTags()?.map { it.toUiModel() } ?: emptyList()
     }
     companion object {

@@ -390,7 +390,14 @@ object I18n {
     "Скачивать автоматически" to arrayOf("Download automatically", "Automatisch herunterladen"),
     "Версия {0} · проверено: {1}" to arrayOf("Version {0} · checked: {1}", "Version {0} · geprüft: {1}"),
     "Установлена последняя версия" to arrayOf("Latest version installed", "Neueste Version installiert"),
-    "Проверить сейчас" to arrayOf("Check now", "Jetzt prüfen")
+    "Проверить сейчас" to arrayOf("Check now", "Jetzt prüfen"),
+    "Включено — экран виден в скриншотах и списке приложений" to arrayOf("On — the screen is visible in screenshots and the recent apps list", "An — der Bildschirm ist in Screenshots und der App-Übersicht sichtbar"),
+    "Нет доступа к камере" to arrayOf("No camera access", "Kein Kamerazugriff"),
+    "Можно разрешить камеру или выбрать фото из галереи." to arrayOf("You can allow the camera or pick a photo from the gallery.", "Sie können die Kamera erlauben oder ein Foto aus der Galerie wählen."),
+    "Разрешить" to arrayOf("Allow", "Erlauben"),
+    "Фото из галереи" to arrayOf("Photo from gallery", "Foto aus der Galerie"),
+    "Действуют · {0}" to arrayOf("Valid · {0}", "Gültig · {0}"),
+    "Скопировать: {0}" to arrayOf("Copy: {0}", "Kopieren: {0}")
     )
 
     fun t(ru: String): String = if (lang == 0) ru else T[ru]?.get(lang - 1) ?: ru

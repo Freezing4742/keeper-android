@@ -385,6 +385,30 @@ pub fn generate_thumbnail_with_scratch(
     if data.len() as u64 > MAX_THUMBNAIL_SOURCE_SIZE {
         return None;
     }
+    // keeper: декодеры картинок, mupdf и JPEG-кодировщик работают в своём потоке с большим стеком.
+    // Вызывающий поток может быть потоком JVM с маленьким стеком (а при трансляции arm64 на x86-эмуляторе
+    // стек гостевого кода расходуется быстрее) — переполнение там давало SIGSEGV при сохранении страниц.
+    // Паника внутри (битый файл) не роняет процесс: просто нет миниатюры.
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .name("vault-thumb".into())
+            .stack_size(THUMBNAIL_THREAD_STACK)
+            .spawn_scoped(s, || generate_thumbnail_inner(data, mime_type, scratch_dir))
+            .ok()?
+            .join()
+            .ok()
+            .flatten()
+    })
+}
+
+/// keeper: стек потока миниатюр.
+const THUMBNAIL_THREAD_STACK: usize = 16 * 1024 * 1024;
+
+fn generate_thumbnail_inner(
+    data: &[u8],
+    mime_type: &str,
+    scratch_dir: Option<&Path>,
+) -> Option<Vec<u8>> {
     let raw = match mime_type {
         "application/pdf" => generate_thumbnail_pdf(data, scratch_dir)?,
         "application/epub+zip" => generate_thumbnail_epub(data)?,
@@ -658,10 +682,14 @@ pub fn import_document(
     save_file(base_dir, id, &stored_data)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
 
-    if let Some(thumb_data) =
-        generate_thumbnail_with_scratch(file_data, mime_type, Some(&base_dir.join("files")))
-    {
-        let _ = store_thumbnail(base_dir, id, &thumb_data, key);
+    // keeper: миниатюры фото и PDF делает приложение (средствами Android) и кладёт через store_thumbnail —
+    // ядро их не декодирует при сохранении страницы (меньше работы и нативного кода на пути «Сохранить»).
+    if !(mime_type.starts_with("image/") || mime_type == "application/pdf") {
+        if let Some(thumb_data) =
+            generate_thumbnail_with_scratch(file_data, mime_type, Some(&base_dir.join("files")))
+        {
+            let _ = store_thumbnail(base_dir, id, &thumb_data, key);
+        }
     }
 
     Ok(id.to_string())
@@ -884,6 +912,76 @@ mod tests {
         assert!(generate_thumbnail(&zip, "application/vnd.comicbook+zip").is_none());
     }
 
+    /// keeper: минимальный PDF вместо файла из удалённого каталога gui/ (mupdf чинит отсутствующую xref-таблицу).
+    const TINY_PDF: &[u8] = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 280]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+
+    /// keeper: JPEG 400x300 — как страница из камеры в отчёте тестировщика.
+    fn jpeg_400x300() -> Vec<u8> {
+        let mut img = image::RgbImage::new(400, 300);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            *px = image::Rgb([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8]);
+        }
+        let mut out = Vec::new();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg)
+            .unwrap();
+        out
+    }
+
+    /// keeper (SIGSEGV при сохранении страниц): сохранение страницы не должно требовать глубокого стека —
+    /// вызывающий поток JVM может иметь маленький стек. Поток с 256 КБ импортирует фото 400x300 и PDF.
+    #[test]
+    fn import_page_works_on_small_stack_thread() {
+        let mk = (0..32).collect::<Vec<u8>>();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db_path = tmp.path().join("databases/librecrate.db");
+        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        let conn = create_encrypted_db(db_path.to_str().unwrap(), &mk).unwrap();
+        let jpeg = jpeg_400x300();
+        let base = tmp.path().to_path_buf();
+        let ok = std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(256 * 1024)
+                .spawn_scoped(s, || {
+                    for i in 0..20 {
+                        let id = format!("page-{i}");
+                        let mut data = jpeg.clone();
+                        data.push(i as u8); // разные хэши — без дедупликации
+                        import_document(&conn, &base, &id, "p", &data, "image/jpeg", "", "", None, Some(&mk)).unwrap();
+                        let back = export_document_file(&conn, &base, &id, Some(&mk)).unwrap();
+                        assert_eq!(back, data);
+                    }
+                    import_document(&conn, &base, "pdf", "p", TINY_PDF, "application/pdf", "", "", None, Some(&mk)).unwrap();
+                    true
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        });
+        assert!(ok);
+    }
+
+    /// keeper: миниатюра строится в своём потоке с большим стеком — работает и из потока с крошечным стеком.
+    #[test]
+    fn thumbnail_works_from_tiny_stack_thread() {
+        let jpeg = jpeg_400x300();
+        let thumb = std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(move || generate_thumbnail(&jpeg, "image/jpeg"))
+            .unwrap()
+            .join()
+            .unwrap()
+            .expect("thumbnail");
+        assert_eq!(thumb[..2], [0xff, 0xd8]);
+    }
+
+    /// keeper: битые данные в декодере не роняют процесс (паника остаётся в потоке миниатюры).
+    #[test]
+    fn thumbnail_garbage_is_none() {
+        assert!(generate_thumbnail(b"\xff\xd8\xff\xe0garbage", "image/jpeg").is_none());
+        assert!(generate_thumbnail(b"%PDF-1.4 garbage", "application/pdf").is_none());
+    }
+
     fn tiny_png() -> Vec<u8> {
         let mut img = image::RgbaImage::new(40, 30);
         for (x, y, px) in img.enumerate_pixels_mut() {
@@ -918,7 +1016,7 @@ mod tests {
     fn thumbnail_pdf_uses_supplied_scratch_dir() {
         // Regression test for Android: the process temp dir is not writable
         // there, so PDF generation must accept a caller-provided directory.
-        let pdf = include_bytes!("../../../gui/test_resources/search_3page.pdf");
+        let pdf = TINY_PDF;
         let scratch = tempfile::TempDir::new().unwrap();
 
         let thumb = generate_thumbnail_with_scratch(pdf, "application/pdf", Some(scratch.path()))
@@ -934,7 +1032,7 @@ mod tests {
         std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
         let conn = create_encrypted_db(db_path.to_str().unwrap(), &mk).unwrap();
 
-        let pdf = include_bytes!("../../../gui/test_resources/search_3page.pdf");
+        let pdf = TINY_PDF;
         let doc_id = import_document(
             &conn,
             tmp.path(),
@@ -951,8 +1049,9 @@ mod tests {
 
         // Backfill path used after import: the PDF thumbnail must be creatable
         // using the vault's writable files/ dir as scratch space.
+        // keeper: import no longer renders PDF thumbnails (the app supplies them).
         let thumb_path = tmp.path().join("files").join(format!("{doc_id}.thumb"));
-        std::fs::remove_file(&thumb_path).unwrap();
+        assert!(!thumb_path.exists());
         assert_eq!(
             generate_missing_thumbnails(&conn, &tmp.path().join("files"), Some(&mk)),
             1
@@ -1019,11 +1118,10 @@ mod tests {
         )
         .unwrap();
 
-        // Import already wrote a thumbnail; remove it to simulate a backup that
-        // did not carry one.
+        // keeper: import no longer writes image thumbnails (the app supplies them) —
+        // the same situation as a backup that did not carry one.
         let thumb_path = tmp.path().join("files").join(format!("{doc_id}.thumb"));
-        assert!(thumb_path.exists());
-        std::fs::remove_file(&thumb_path).unwrap();
+        assert!(!thumb_path.exists());
 
         let files_dir = tmp.path().join("files");
         assert_eq!(generate_missing_thumbnails(&conn, &files_dir, Some(&mk)), 1);
