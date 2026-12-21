@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.librecrate.app.data.model.Document
 import java.time.LocalDate
 
 class CatalogTest {
@@ -80,7 +81,20 @@ class CatalogTest {
         assertEquals("Рига → Берлин", titleOf("k-trip", mapOf("from" to "Рига", "to" to "Берлин")))
         assertEquals("VISA", cardBrand("4111 1111 1111 1111"))
         assertEquals("4111 •••• •••• 1111", maskCard("4111 1111 1111 1111"))
-        assertEquals("WIFI:T:WPA;S:Дом\;5G;P:p\\:ss;;", wifiQrText(mapOf("ssid" to "Дом;5G", "s.pass" to "p:ss")))
+        assertEquals("WIFI:T:WPA;S:Дом\\;5G;P:p\\:ss;;", wifiQrText(mapOf("ssid" to "Дом;5G", "s.pass" to "p:ss")))
         assertEquals("WIFI:T:nopass;S:Guest;;", wifiQrText(mapOf("ssid" to "Guest")))
+    }
+
+    /** Базовую категорию удалили в 1.2 (надгробие), вернули в 1.3, потом скрыли — она жива и остаётся в «Скрытых». */
+    @Test fun revivedCategoryStaysWhenHidden() {
+        val tomb = Document(id = "t-1", mimeType = MIME_TOMB, title = "col:k-auto", importedAt = 100)
+        fun state(v: String, at: Long) = Document(id = CATSTATE_PREFIX + "k-auto", mimeType = MIME_CATSTATE, title = v, importedAt = 50, modifiedAt = at)
+        assertTrue("k-auto" in revivedCategoryIds(listOf(tomb, state(STATE_SHOWN, 200))))
+        assertTrue("скрытая после возврата — жива", "k-auto" in revivedCategoryIds(listOf(tomb, state(STATE_HIDDEN, 300))))
+        assertTrue("k-auto" in revivedCategoryIds(listOf(tomb, state(STATE_REMOVED, 300))))
+        assertFalse("удалили позже отметки — удалена", "k-auto" in revivedCategoryIds(listOf(tomb, state(STATE_HIDDEN, 90))))
+        assertFalse("своя категория не оживает", "c-1" in revivedCategoryIds(listOf(
+            Document(id = "t-2", mimeType = MIME_TOMB, title = "col:c-1", importedAt = 1),
+            Document(id = CATSTATE_PREFIX + "c-1", mimeType = MIME_CATSTATE, title = STATE_SHOWN, importedAt = 5))))
     }
 }

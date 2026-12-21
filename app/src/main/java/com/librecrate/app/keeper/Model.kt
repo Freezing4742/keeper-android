@@ -326,3 +326,16 @@ fun stampFields(old: Map<String, String>, new: Map<String, String>, oldTimes: Ma
     val keys = old.keys + new.keys
     return oldTimes + keys.filter { (old[it] ?: "").trim() != (new[it] ?: "").trim() }.associateWith { stamp }
 }
+
+/**
+ * Постоянные категории (базовые и из каталога), удалённые надгробием «col:<id>» (так удаляли версии до 1.3), но
+ * позже возвращённые: у них есть отметка состояния (ch-<id>) новее надгробия — любая: «показана», «скрыта»,
+ * «убрана с главной». Категория жива, а видимость решает отметка (скрытая остаётся в «Скрытых» каталога).
+ */
+fun revivedCategoryIds(docs: List<Document>): Set<String> {
+    val tombAt = docs.filter { it.mimeType == MIME_TOMB && it.title.startsWith("col:") }
+        .groupBy { it.title.removePrefix("col:") }.mapValues { (_, l) -> l.maxOf { it.modifiedAt } }
+    return docs.filter { it.mimeType == MIME_CATSTATE }
+        .map { it.id.removePrefix(CATSTATE_PREFIX) to it.modifiedAt }
+        .filter { (id, at) -> isFixedCategory(id) && (tombAt[id] ?: Long.MAX_VALUE) < at }.map { it.first }.toSet()
+}

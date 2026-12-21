@@ -64,14 +64,7 @@ class KeeperStore(
         Snapshot(visible, buildCards(docs.filter { it.id !in tombs }), all, state, config)
     }
 
-    /** Постоянные категории, возвращённые из каталога после удаления надгробием (версии до 1.3 удаляли так). */
-    private fun revivedCategories(docs: List<Document>): Set<String> {
-        val tombAt = docs.filter { it.mimeType == MIME_TOMB && it.title.startsWith("col:") }
-            .groupBy { it.title.removePrefix("col:") }.mapValues { (_, l) -> l.maxOf { it.modifiedAt } }
-        return docs.filter { it.mimeType == MIME_CATSTATE && it.title == STATE_SHOWN }
-            .map { it.id.removePrefix(CATSTATE_PREFIX) to it.modifiedAt }
-            .filter { (id, at) -> isFixedCategory(id) && (tombAt[id] ?: Long.MAX_VALUE) < at }.map { it.first }.toSet()
-    }
+    private fun revivedCategories(docs: List<Document>): Set<String> = revivedCategoryIds(docs)
 
     private fun prefs() = context.getSharedPreferences("keeper", Context.MODE_PRIVATE)
 
