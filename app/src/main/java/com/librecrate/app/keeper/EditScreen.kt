@@ -198,7 +198,8 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
             return r
         }
         val out = stored(fields.value)
-        val base0 = stored(initialFields).let { if (def.layout == "pet") it + ("vac" to (initialFields["vac"] ?: "")) + ("expires" to (initialFields["expires"] ?: "")) else it }
+        // исходные значения — без подстановок вида и прививок (иначе смена «счёт → карта» не считалась бы правкой)
+        val base0 = initialFields.mapValues { (k, v) -> if (k in monthKeys) monthToDate(v) ?: v else v }
         val changed = out.filter { (k, v) -> v.trim() != (base0[k] ?: card?.fields?.get(k) ?: "").trim() } +
             initialFields.keys.filter { it !in out }.associateWith { "" }
         val newLabels = labels.value

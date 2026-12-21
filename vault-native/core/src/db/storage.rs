@@ -939,19 +939,21 @@ mod tests {
         let conn = create_encrypted_db(db_path.to_str().unwrap(), &mk).unwrap();
         let jpeg = jpeg_400x300();
         let base = tmp.path().to_path_buf();
+        // соединение переносится в поток (Connection — Send, но не Sync)
         let ok = std::thread::scope(|s| {
+            let (conn, jpeg, base, mk) = (conn, &jpeg, &base, &mk);
             std::thread::Builder::new()
                 .stack_size(256 * 1024)
-                .spawn_scoped(s, || {
+                .spawn_scoped(s, move || {
                     for i in 0..20 {
                         let id = format!("page-{i}");
                         let mut data = jpeg.clone();
                         data.push(i as u8); // разные хэши — без дедупликации
-                        import_document(&conn, &base, &id, "p", &data, "image/jpeg", "", "", None, Some(&mk)).unwrap();
-                        let back = export_document_file(&conn, &base, &id, Some(&mk)).unwrap();
+                        import_document(&conn, base, &id, "p", &data, "image/jpeg", "", "", None, Some(mk)).unwrap();
+                        let back = export_document_file(&conn, base, &id, Some(mk)).unwrap();
                         assert_eq!(back, data);
                     }
-                    import_document(&conn, &base, "pdf", "p", TINY_PDF, "application/pdf", "", "", None, Some(&mk)).unwrap();
+                    import_document(&conn, base, "pdf", "p", TINY_PDF, "application/pdf", "", "", None, Some(mk)).unwrap();
                     true
                 })
                 .unwrap()

@@ -29,7 +29,7 @@ if [ ! -f "$KS" ]; then
 fi
 
 # в контейнер — только исходники, кэши Gradle/Cargo и два файла подписи (не вся папка секретов)
-docker run --rm --cpus 2 --memory 4600m \
+docker run --rm --cpus 2 --memory 4600m -e CARGO_BUILD_JOBS=1 \
   -v "$SRC:/src" -v keeper-gradle:/root/.gradle -v keeper-cargo-reg:/opt/cargo/registry -v keeper-cargo-target:/tmp/librecrate-cargo-target \
   -v "$KS:/signing/keeper-release.jks:ro" -v "$PROPS:/signing/keeper-signing.properties:ro" \
   "$IMAGE" gradle --no-daemon -q -p /src --max-workers=1 -Dorg.gradle.jvmargs=-Xmx1536m :app:testDebugUnitTest :app:assembleRelease \
