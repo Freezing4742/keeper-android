@@ -78,46 +78,46 @@ class KeeperStore(
         prefs().edit().putBoolean("seeded", true).apply()
     }
 
-    suspend fun addCategory(name: String): String = lock.withLock {
+    suspend fun addCategory(name: String): String? = lock.withLock {
         val id = "c-" + UUID.randomUUID()
         val order = (vault.listCollections().maxOfOrNull { it.sortOrder } ?: 0) + 1
-        vault.addCollection(Collection(id = id, name = name.trim(), icon = "folder", sortOrder = order))
+        if (!vault.addCollection(Collection(id = id, name = name.trim(), icon = "folder", sortOrder = order))) return@withLock null
         touched(); id
     }
 
-    suspend fun renameCategory(c: Collection, name: String) = lock.withLock {
+    suspend fun renameCategory(c: Collection, name: String): Boolean = lock.withLock {
         val n = name.trim()
         vault.updateCollection(c.id, n, c.icon, c.sortOrder, c.parentId)
         // переименование — служебным документом с постоянным id: при слиянии побеждает более поздняя правка
         val id = CATNAME_PREFIX + c.id
         val doc = vault.getDocument(id) ?: vault.importDocument(id, n, "keeper-catname:${c.id}".toByteArray(), MIME_CATNAME, "", "", null)?.let { vault.getDocument(it) }
-        doc?.let { save(it, n, "", null) }
-        vault.refresh(); touched()
+        val ok = doc?.let { save(it, n, "", null) } ?: false
+        vault.refresh(); touched(); ok
     }
 
     /** Удалить можно только пустую категорию. Постоянную (базовую или из каталога) — только убрать с главной. */
     suspend fun deleteCategory(c: Collection, cards: List<Card>): Boolean = lock.withLock {
         if (cards.any { it.categoryId == c.id }) return@withLock false
-        if (isFixedCategory(c.id)) { setStateLocked(c.id, STATE_REMOVED); vault.refresh(); touched(); return@withLock true }
+        if (isFixedCategory(c.id)) return@withLock setStateLocked(c.id, STATE_REMOVED).also { vault.refresh(); touched() }
         tombLocked("col:${c.id}")
         vault.deleteCollection(c.id).also { touched() }
     }
 
     /** Скрыть категорию с документами (данные остаются; вернуть — в каталоге). */
-    suspend fun hideCategory(id: String) = lock.withLock { setStateLocked(id, STATE_HIDDEN); vault.refresh(); touched() }
+    suspend fun hideCategory(id: String): Boolean = lock.withLock { setStateLocked(id, STATE_HIDDEN).also { vault.refresh(); touched() } }
 
     /** Показать скрытую или добавить из каталога (категория с постоянным id создаётся, если её ещё нет). */
-    suspend fun showCategory(id: String) = lock.withLock {
+    suspend fun showCategory(id: String): Boolean = lock.withLock {
         val cols = vault.listCollections()
         val docs = vault.listDocuments()
         val tombed = docs.any { it.mimeType == MIME_TOMB && it.title == "col:$id" }
         if (cols.none { it.id == id }) {
-            val def = knownCategory(id) ?: return@withLock
-            vault.addCollection(Collection(id = id, name = def.name, icon = def.icon, sortOrder = (cols.maxOfOrNull { it.sortOrder } ?: 0) + 1))
+            val def = knownCategory(id) ?: return@withLock false
+            if (!vault.addCollection(Collection(id = id, name = def.name, icon = def.icon, sortOrder = (cols.maxOfOrNull { it.sortOrder } ?: 0) + 1))) return@withLock false
         }
         // отметка «показана» нужна, только если категорию раньше скрывали/убирали или удаляли надгробием
-        if (tombed || docs.any { it.id == CATSTATE_PREFIX + id }) setStateLocked(id, STATE_SHOWN)
-        vault.refresh(); touched()
+        val ok = if (tombed || docs.any { it.id == CATSTATE_PREFIX + id }) setStateLocked(id, STATE_SHOWN) else true
+        vault.refresh(); touched(); ok
     }
 
     /**
@@ -135,10 +135,10 @@ class KeeperStore(
         save(doc, catId, cardJson(values, 0, emptyList(), emptyMap(), times), null).also { touched() }
     }
 
-    private suspend fun setStateLocked(id: String, state: String) {
+    private suspend fun setStateLocked(id: String, state: String): Boolean {
         val did = CATSTATE_PREFIX + id
         val doc = vault.getDocument(did) ?: vault.importDocument(did, state, "keeper-catstate:$id".toByteArray(), MIME_CATSTATE, "", "", null)?.let { vault.getDocument(it) }
-        doc?.let { save(it, state, "", null) }
+        return doc?.let { save(it, state, "", null) } ?: false
     }
 
     private fun buildCatConfigs(docs: List<Document>): Map<String, CatConfig> =
@@ -157,7 +157,8 @@ class KeeperStore(
             author = "", description = json, textContent = searchText(fields),
         ) ?: return@withLock null
         val doc = vault.getDocument(got) ?: return@withLock null
-        save(doc, title, json, categoryId)
+        // категория не записалась — карточку не оставляем «без категории»
+        if (!save(doc, title, json, categoryId)) { vault.deleteDocumentFull(got); return@withLock null }
         touched(); got
     }
 
@@ -196,31 +197,32 @@ class KeeperStore(
                 d
             }
         }
-        save(doc, label.ifBlank { doc.title }, "", card.categoryId, PAGE_PREFIX + card.id)
+        if (!save(doc, label.ifBlank { doc.title }, "", card.categoryId, PAGE_PREFIX + card.id)) return@withLock AddResult.Failed
         val fresh = vault.getDocument(card.id) ?: return@withLock AddResult.Failed
         val order = card.pages.map { it.doc.id }.filter { it != doc.id } + doc.id
         val labels = card.pages.associate { it.doc.id to it.label } + (doc.id to label)
         val cur = buildCards(listOf(fresh)).firstOrNull() ?: card
-        save(fresh, fresh.title, cardJson(cur.fields, cur.remindDays, order, labels, cur.fieldTimes), fresh.collectionId)
+        // порядок страниц не записался — страница есть, но карточка её не покажет: считаем сбоем (повтор допишет)
+        if (!save(fresh, fresh.title, cardJson(cur.fields, cur.remindDays, order, labels, cur.fieldTimes), fresh.collectionId)) return@withLock AddResult.Failed
         touched(); AddResult.Ok(doc.id)
     }
 
-    suspend fun deletePage(card: Card, page: Page) = lock.withLock {
+    suspend fun deletePage(card: Card, page: Page): Boolean = lock.withLock {
         tombLocked(page.doc.id)
-        vault.deleteDocumentFull(page.doc.id)
+        val ok = vault.deleteDocumentFull(page.doc.id) || vault.getDocument(page.doc.id) == null
         vault.getDocument(card.id)?.let { fresh ->
             val rest = card.pages.filter { it.doc.id != page.doc.id }
             val cur = buildCards(listOf(fresh)).firstOrNull() ?: card
             save(fresh, fresh.title, cardJson(cur.fields, cur.remindDays, rest.map { it.doc.id }, rest.associate { it.doc.id to it.label }, cur.fieldTimes), fresh.collectionId)
         }
-        touched()
+        touched(); ok
     }
 
     suspend fun deleteCard(card: Card) = lock.withLock {
         card.pages.forEach { tombLocked(it.doc.id); vault.deleteDocumentFull(it.doc.id) }
         tombLocked(card.id)
-        vault.deleteDocumentFull(card.id)
-        touched()
+        val ok = vault.deleteDocumentFull(card.id)
+        touched(); ok
     }
 
     /**

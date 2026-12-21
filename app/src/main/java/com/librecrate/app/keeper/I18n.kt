@@ -562,7 +562,8 @@ object I18n {
     "запись" to arrayOf("entry", "Eintrag"),
     "Телефон {0} на старой версии — изменения дойдут после обновления" to arrayOf("Phone {0} runs an old version — changes will reach it after it updates", "Telefon {0} hat eine alte Version — Änderungen kommen nach dem Update an"),
     "Не удалось сохранить — попробуйте ещё раз" to arrayOf("Couldn't save — please try again", "Speichern fehlgeschlagen — bitte erneut versuchen"),
-    "Копия не открывается текущим паролем и пропущена: {0}" to arrayOf("Copy can't be opened with the current password and was skipped: {0}", "Kopie lässt sich mit dem aktuellen Passwort nicht öffnen und wurde übersprungen: {0}")
+    "Копия не открывается текущим паролем и пропущена: {0}" to arrayOf("Copy can't be opened with the current password and was skipped: {0}", "Kopie lässt sich mit dem aktuellen Passwort nicht öffnen und wurde übersprungen: {0}"),
+    "Не удалось добавить страниц: {0} — они остались в форме, нажмите «Сохранить» ещё раз" to arrayOf("Pages not added: {0} — they stay in the form, tap “Save” again", "Seiten nicht hinzugefügt: {0} — sie bleiben im Formular, tippen Sie erneut auf „Speichern“")
     )
 
     fun t(ru: String): String = if (lang == 0) ru else T[ru]?.get(lang - 1) ?: ru

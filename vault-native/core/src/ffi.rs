@@ -971,6 +971,12 @@ impl Drop for DbHandle {
 // Free functions — Crypto
 // ---------------------------------------------------------------------------
 
+/// keeper: ошибка перестройки полнотекстового индекса при открытии (хранилище всё равно открыто) — для журнала.
+#[uniffi::export]
+pub fn take_fts_upgrade_error() -> Option<String> {
+    crate::db::schema::LAST_FTS_UPGRADE_ERROR.lock().ok().and_then(|mut e| e.take())
+}
+
 #[uniffi::export]
 pub fn generate_salt() -> Vec<u8> {
     crate::crypto::argon2::generate_salt()

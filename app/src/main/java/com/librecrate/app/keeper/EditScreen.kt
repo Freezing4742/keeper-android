@@ -95,7 +95,8 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     // по умолчанию — напоминание категории (из «Полей категории» или её описания)
     val effRemind = if (remind < 0) catRemind(def, cfg) else remind
     var addField by remember { mutableStateOf(false) }
-    var savedId by remember { mutableStateOf<String?>(null) }
+    // документ, уже созданный этой формой (повтор после сбоя) или черновиком — сохранение дописывает его
+    var savedId by remember { mutableStateOf(draft?.cardId) }
     var showPages by remember { mutableStateOf(!def.records || card?.pages?.isNotEmpty() == true || startWith == "camera") }
     val vac = remember { mutableStateListOf<Vaccination>().apply {
         addAll(parseVaccinations(fields.value["vac"]))
@@ -136,7 +137,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     saveDraft.value = {
         // прививки — в поля черновика (форма восстановит их из "vac")
         val draftFields = if (def.layout == "pet") fields.value + ("vac" to vaccinationsJson(vac)) else fields.value
-        if (dirty && !busy) Draft.save(app, Draft.Data(card?.id, catId, draftFields, remind, labels.value, removed.toList(),
+        if (dirty && !busy) Draft.save(app, Draft.Data(card?.id ?: savedId, catId, draftFields, remind, labels.value, removed.toList(),
             pending.mapNotNull { p -> runCatching { Draft.PageData(p.mime, p.label, p.file.readBytes()) }.getOrNull() }))
     }
     DisposableEffect(Unit) {
@@ -161,7 +162,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
         app.externalActivityOpen = false
         if (uri != null) scope.safeLaunch {
             val f = Media.copyToTemp(ctx, uri, ".pdf")
-            if (f == null) { Toast.makeText(ctx, tr("Не удалось прочитать PDF"), Toast.LENGTH_SHORT).show(); return@launch }
+            if (f == null) { Toast.makeText(ctx, tr("Не удалось прочитать PDF"), Toast.LENGTH_SHORT).show(); return@safeLaunch }
             // PDF с паролем или повреждённый: превью не будет, но файл можно сохранить
             val prev = runCatching { Media.renderPdf(ctx, kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { f.readBytes() }, 400, 1).firstOrNull() }.getOrNull()
             if (prev == null) Toast.makeText(ctx, tr("PDF без предпросмотра (защищён паролем или повреждён) — сохранится как есть"), Toast.LENGTH_LONG).show()
@@ -214,34 +215,38 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                 val st = app.keeperStore
                 // повтор после сбоя: документ уже создан — дописываем его, а не создаём второй
                 val retry = if (card == null) savedId?.let { sid -> st.current().cards.firstOrNull { it.id == sid } } else null
-                val id = if (card == null && retry == null) st.createCard(cid, out.filterValues { it.isNotBlank() }, effRemind)?.also { savedId = it }
-                else if (retry != null) { st.updateCard(retry, cid, out, effRemind, labels = retry.pages.associate { it.doc.id to it.label }); retry.id }
+                var ok = true
+                val id: String? = if (card == null && retry == null) st.createCard(cid, out.filterValues { it.isNotBlank() }, effRemind)?.also { savedId = it }
                 else {
-                    card!!.pages.filter { it.doc.id in removedNow }.forEach { st.deletePage(card, it) }
-                    val fresh = st.current().cards.firstOrNull { it.id == card.id }
+                    val target = retry ?: card!!
+                    target.pages.filter { it.doc.id in removedNow }.forEach { pg -> if (st.deletePage(target, pg)) removed.remove(pg.doc.id) else ok = false }
+                    val fresh = st.current().cards.firstOrNull { it.id == target.id }
                     if (fresh == null) null else {
-                        st.updateCard(fresh, cid, changed, effRemind, labels = fresh.pages.associate { it.doc.id to (newLabels[it.doc.id] ?: it.label) })
-                        card.id
+                        val labs = fresh.pages.associate { it.doc.id to (newLabels[it.doc.id] ?: it.label) }
+                        if (!st.updateCard(fresh, cid, if (retry != null) out else changed, effRemind, labels = labs)) ok = false
+                        target.id
                     }
                 }
-                if (id == null) { busy = false; Toast.makeText(ctx, tr("Не удалось сохранить"), Toast.LENGTH_LONG).show(); return@launch }
+                // ошибка базы — форма остаётся открытой со всеми правками (не закрываем молча)
+                if (id == null || !ok) { busy = false; Toast.makeText(ctx, tr("Не удалось сохранить — попробуйте ещё раз"), Toast.LENGTH_LONG).show(); return@launch }
                 var dup = 0; var fail = 0
                 for (p in pages) {
                     val c = st.current().cards.firstOrNull { it.id == id }
                     val r = if (c == null) KeeperStore.AddResult.Failed else st.addPage(c, Uri.fromFile(p.file), p.mime, p.label)
                     when (r) {
-                        is KeeperStore.AddResult.Ok -> {}
-                        KeeperStore.AddResult.ElsewhereDuplicate -> dup++
+                        is KeeperStore.AddResult.Ok -> { Media.wipeFile(p.file); pending.remove(p) }
+                        KeeperStore.AddResult.ElsewhereDuplicate -> { dup++; Media.wipeFile(p.file); pending.remove(p) }
+                        // не сохранилась — страница (снимок с камеры) остаётся в форме, можно сохранить ещё раз
                         KeeperStore.AddResult.Failed -> fail++
                     }
-                    Media.wipeFile(p.file)
-                    pending.remove(p) // сохранённая страница при повторе не добавится второй раз
                 }
-                pending.clear()
                 Thumbs.clear()
                 busy = false
                 if (dup > 0) Toast.makeText(ctx, tr("Такой файл уже есть в другом документе — пропущен"), Toast.LENGTH_LONG).show()
-                if (fail > 0) Toast.makeText(ctx, trf("Не удалось добавить страниц: {0}", fail), Toast.LENGTH_LONG).show()
+                if (fail > 0) {
+                    Toast.makeText(ctx, trf("Не удалось добавить страниц: {0} — они остались в форме, нажмите «Сохранить» ещё раз", fail), Toast.LENGTH_LONG).show()
+                    return@launch
+                }
                 if (nav.top is Route.Edit) { if (card == null) nav.replace(Route.CardView(id)) else nav.back() }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -411,7 +416,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
         addField = false
         val cf = CustomField(CustomField.newId(), name, kind)
         val cid = catId
-        if (whole && cid != null) scope.safeLaunch { app.keeperStore.saveCatConfig(cid, mapOf(cf.descKey to cf.descriptor())) }
+        if (whole && cid != null) scope.safeLaunch { if (!app.keeperStore.saveCatConfig(cid, mapOf(cf.descKey to cf.descriptor()))) saveFailed() }
         else fields.value = fields.value + ("~" + cf.descKey to cf.descriptor()) + (cf.valueKey to "")
     }
     if (confirmLeave) ConfirmDialog(tr("Выйти без сохранения?"), tr("Изменения и новые страницы не сохранятся."), tr("Выйти"), { confirmLeave = false }) { confirmLeave = false; Draft.discard(ctx); nav.back() }

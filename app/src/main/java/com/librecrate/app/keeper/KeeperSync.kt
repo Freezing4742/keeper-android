@@ -137,7 +137,7 @@ class KeeperSync(
         // своя копия уходит заново под новым паролем; своя копия прежней версии (под старым паролем) — в корзину MEGA;
         // пропущенные из-за пароля чужие копии — попробовать снова
         p.edit().putLong("syncedGen", -1).putBoolean("needsCloudPassword", false).putBoolean("trashLegacyMine", true)
-            .putString("seen", dropSkippedFromSeen()).remove("skipped").apply()
+            .remove("skipped").apply()
         _state.value = loadState()
     }
 
@@ -151,17 +151,26 @@ class KeeperSync(
         try {
             val client = client(sec) ?: return@withContext tr("MEGA не подключена")
             val folder = client.openFolder(FOLDER)
-            // самая свежая чужая копия: старые могут быть под прежним паролем
-            val other = copies(folder).filter { !isMine(it.name) }.maxByOrNull { it.mtime } ?: return@withContext tr("В MEGA нет копий других устройств")
-            val tmp = File(Media.tmpDir(ctx), "probe-${UUID.randomUUID()}.lcv")
-            try {
-                client.downloadToFile(other, tmp)
-                when (val r = store.exclusive { vault.mergeBackupFile(tmp, newPassword) }) {
-                    is VaultRepository.MergeOutcome.Ok -> {}
-                    VaultRepository.MergeOutcome.WrongPassword -> return@withContext tr("Этот пароль не подходит и к копии в облаке")
-                    is VaultRepository.MergeOutcome.Failed -> return@withContext trf("Не удалось открыть копию: {0}", r.reason)
-                }
-            } finally { Media.wipeFile(tmp) }
+            // пробуем все чужие копии: сначала пропущенные из-за пароля, потом остальные (свежие первыми);
+            // первая открывшаяся новым паролем сливается, остальные сольёт следующая синхронизация
+            val others = copies(folder).filter { !isMine(it.name) }
+            if (others.isEmpty()) return@withContext tr("В MEGA нет копий других устройств")
+            val order = SyncPlan.adoptOrder(others.map { SyncPlan.Copy(it.name, it.handle, it.mtime) }, SyncPlan.parseSkipped(p.getString("skipped", null)))
+            var opened = false
+            for (c in order) {
+                val node = others.first { it.name == c.name }
+                val tmp = File(Media.tmpDir(ctx), "probe-${UUID.randomUUID()}.lcv")
+                try {
+                    client.downloadToFile(node, tmp)
+                    when (val r = store.exclusive { vault.mergeBackupFile(tmp, newPassword) }) {
+                        is VaultRepository.MergeOutcome.Ok -> { opened = true }
+                        VaultRepository.MergeOutcome.WrongPassword -> {}
+                        is VaultRepository.MergeOutcome.Failed -> return@withContext trf("Не удалось открыть копию: {0}", r.reason)
+                    }
+                } finally { Media.wipeFile(tmp) }
+                if (opened) break
+            }
+            if (!opened) return@withContext tr("Этот пароль не подходит и к копии в облаке")
             if (!keys.changePassword(oldLocal, newPassword)) return@withContext tr("Не удалось сменить пароль на этом телефоне")
             updateVaultPassword(newPassword)
             null
@@ -248,33 +257,34 @@ class KeeperSync(
         val sec = secrets() ?: throw SyncProblem(tr("Нет данных входа в MEGA — подключите заново"))
         val client = client(sec) ?: throw SyncProblem(tr("MEGA не подключена"))
         val folder = client.openFolder(FOLDER)
-        val seen = runCatching { JSONObject(p.getString("seen", "{}")!!) }.getOrDefault(JSONObject())
+        val seen = SyncPlan.parseSeen(p.getString("seen", null))
 
         // 1. Чужие копии, изменившиеся с прошлого раза: скачать и слить (под замком хранителя — правки ждут).
-        //    Копия, которая не открывается текущим паролем, пропускается с пометкой (а не обрывает синхронизацию):
-        //    это может быть старая копия под прежним паролем. Если же такая копия свежее всех открывшихся —
-        //    пароль, похоже, сменили на другом устройстве: просим ввести его.
+        //    Копия, которая не открывается текущим паролем, пропускается с пометкой (в seen не попадает) и не качается
+        //    снова, пока не обновится или пароль здесь не сменят. Пароль просим, пока такая копия новее всех слитых.
+        //    Пометки сохраняются сразу: обрыв посреди цикла их не теряет.
         var changedHere = false
-        val skipped = runCatching { JSONObject(p.getString("skipped", "{}")!!) }.getOrDefault(JSONObject())
-        var newestOk = 0L; var newestSkipped = 0L
-        for (n in copies(folder).filter { !isMine(it.name) && seen.optString(it.name) != it.handle }.sortedByDescending { it.mtime }) {
+        val others = copies(folder).filter { !isMine(it.name) }.map { SyncPlan.Copy(it.name, it.handle, it.mtime) }
+        val skipped = SyncPlan.cleanSkipped(others, SyncPlan.parseSkipped(p.getString("skipped", null)))
+        p.edit().putString("skipped", SyncPlan.skippedJson(skipped)).apply()
+        for (c in SyncPlan.toMerge(others, seen, skipped)) {
             if (!vault.isOpen()) throw SyncProblem(tr("Хранилище заблокировано")) // заблокировали посреди синхронизации
+            val n = folder.children.first { it.handle == c.handle }
             val tmp = File(Media.tmpDir(ctx), "in-${UUID.randomUUID()}.lcv")
             try {
                 client.downloadToFile(n, tmp)
                 when (val r = store.exclusive { vault.mergeBackupFile(tmp, sec.vaultPw) }) {
                     is VaultRepository.MergeOutcome.Ok -> {
                         if (r.stats.documentsAdded + r.stats.documentsUpdated > 0u || r.stats.collectionsAdded > 0u) changedHere = true
-                        skipped.remove(n.name); newestOk = maxOf(newestOk, n.mtime)
+                        seen[c.name] = c.handle; skipped.remove(c.name)
                     }
-                    VaultRepository.MergeOutcome.WrongPassword -> { skipped.put(n.name, n.handle); newestSkipped = maxOf(newestSkipped, n.mtime) }
+                    VaultRepository.MergeOutcome.WrongPassword -> { skipped[c.name] = SyncPlan.Skip(c.handle, c.mtime) }
                     is VaultRepository.MergeOutcome.Failed -> throw SyncProblem(trf("Не удалось слить копию устройства ({0})", r.reason))
                 }
             } finally { Media.wipeFile(tmp) }
-            seen.put(n.name, n.handle)
-            p.edit().putString("seen", seen.toString()).apply()
+            p.edit().putString("seen", SyncPlan.seenJson(seen)).putString("skipped", SyncPlan.skippedJson(skipped)).apply()
         }
-        p.edit().putString("skipped", skipped.toString()).putBoolean("needsCloudPassword", newestSkipped > 0 && newestSkipped > newestOk).apply()
+        p.edit().putBoolean("needsCloudPassword", SyncPlan.needsPassword(others, seen, skipped)).apply()
         if (changedHere) {
             val removed = store.applyTombstones()
             if (removed > 0) p.edit().putInt("removedByOthers", p.getInt("removedByOthers", 0) + removed).apply()
@@ -298,7 +308,8 @@ class KeeperSync(
             } finally { Media.wipeFile(tmp) }
         }
         // старая общая копия прежней версии больше не нужна, когда своя уже лежит
-        folder.children.filter { it.name == LEGACY_NAME && seen.has(LEGACY_NAME) }.forEach { n -> runCatching { folder.rubbish?.let { client.trash(n.handle, it) } } }
+        // (только если именно эта версия была успешно слита сюда — неоткрывшуюся не трогаем)
+        folder.children.filter { it.name == LEGACY_NAME && seen[LEGACY_NAME] == it.handle }.forEach { n -> runCatching { folder.rubbish?.let { client.trash(n.handle, it) } } }
         // после смены пароля: своя копия прежней версии (под старым паролем) — в корзину MEGA, когда новая уже выгружена
         if (p.getBoolean("trashLegacyMine", false) && !dirty()) {
             folder.children.filter { !it.isFolder && it.name == myLegacyName }.forEach { n -> runCatching { folder.rubbish?.let { client.trash(n.handle, it) } } }
@@ -325,19 +336,11 @@ class KeeperSync(
         p.edit().putString("devCache", fresh.toString()).putString("devices", org.json.JSONArray(list).toString()).apply()
     }
 
-    /** «seen» без пропущенных копий — после смены/ввода пароля они скачаются и сольются снова. */
-    private fun dropSkippedFromSeen(): String {
-        val seen = runCatching { JSONObject(p.getString("seen", "{}")!!) }.getOrDefault(JSONObject())
-        val skipped = runCatching { JSONObject(p.getString("skipped", "{}")!!) }.getOrDefault(JSONObject())
-        skipped.keys().forEach { seen.remove(it) }
-        return seen.toString()
-    }
-
     /** Устройства, чьи копии не открылись текущим паролем (по имени файла копии). */
     fun skippedDevices(): List<String> {
-        val skipped = runCatching { JSONObject(p.getString("skipped", "{}")!!) }.getOrDefault(JSONObject())
+        val skipped = SyncPlan.parseSkipped(p.getString("skipped", null))
         val devs = state.value.devices
-        return skipped.keys().asSequence().map { n ->
+        return skipped.keys.map { n ->
             val id = n.removePrefix(COPY2_PREFIX).removePrefix(COPY_PREFIX).removeSuffix(COPY2_EXT).removeSuffix(COPY_EXT)
             devs.firstOrNull { it.id == id }?.name ?: n
         }.toList()

@@ -72,10 +72,18 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
         ",
     )?;
     conn.execute_batch(FTS_TRIGGERS)?;
-    keeper_fts_upgrade(conn)?;
+    // сбой перестройки индекса не мешает открыть хранилище: старый индекс остаётся, попытка — при следующем открытии
+    if let Err(e) = keeper_fts_upgrade(conn) {
+        if let Ok(mut last) = LAST_FTS_UPGRADE_ERROR.lock() {
+            *last = Some(e.to_string());
+        }
+    }
 
     Ok(())
 }
+
+/// keeper: последняя ошибка перестройки индекса (приложение забирает её в свой журнал).
+pub static LAST_FTS_UPGRADE_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// keeper: база, созданная до 1.3, имеет триггеры FTS, индексирующие описание карточек целиком (с секретами).
 /// При открытии они заменяются, а индекс переписывается без описаний карточек. Повторно — ничего не делает.

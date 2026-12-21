@@ -184,10 +184,10 @@ fun HomeScreen(nav: Navigator) {
                             // постоянная категория убирается с главной (вернуть — из каталога); своя пустая удаляется — с подтверждением
                             if (n == 0) androidx.compose.material3.DropdownMenuItem({ Text(if (isFixedCategory(col.id)) tr("Убрать с главной") else tr("Удалить категорию"), style = txt(15, 700)) }, {
                                 menuFor = null
-                                if (isFixedCategory(col.id)) scope.safeLaunch { app.keeperStore.deleteCategory(col, snap.cards) } else confirmDelete = col
+                                if (isFixedCategory(col.id)) scope.safeLaunch { if (!app.keeperStore.deleteCategory(col, snap.cards)) saveFailed() } else confirmDelete = col
                             }, leadingIcon = { Icon(Ic.minus, null, tint = Blue2, modifier = Modifier.size(18.dp)) })
                             else androidx.compose.material3.DropdownMenuItem({ Text(tr("Скрыть"), style = txt(15, 700)) }, {
-                                menuFor = null; scope.safeLaunch { app.keeperStore.hideCategory(col.id) }
+                                menuFor = null; scope.safeLaunch { if (!app.keeperStore.hideCategory(col.id)) saveFailed() }
                                 android.widget.Toast.makeText(ctx, tr("Документы остаются; вернуть категорию — в «+ Категория»"), android.widget.Toast.LENGTH_LONG).show()
                             }, leadingIcon = { Icon(Ic.eyeOff, null, tint = Blue2, modifier = Modifier.size(18.dp)) },
                                 trailingIcon = { HintMark(tr("Документы останутся в хранилище и в поиске; вернуть категорию на главную — в каталоге «+ Категория», раздел «Скрытые».")) })
@@ -215,12 +215,12 @@ fun HomeScreen(nav: Navigator) {
         ConfirmDialog(tr("Удалить категорию?"), trf("Категория «{0}» пустая.", catsById[c.id]?.name ?: c.name), tr("Удалить"), { confirmDelete = null }) {
             confirmDelete = null
             val cards = snap.cards
-            scope.safeLaunch { app.keeperStore.deleteCategory(c, cards) }
+            scope.safeLaunch { if (!app.keeperStore.deleteCategory(c, cards)) saveFailed() }
         }
     }
     renameCat?.let { c ->
         NameDialog(tr("Переименовать"), catsById[c.id]?.name ?: c.name, tr("Сохранить"), { renameCat = null }) { n ->
-            renameCat = null; scope.safeLaunch { app.keeperStore.renameCategory(c, n) }
+            renameCat = null; scope.safeLaunch { if (!app.keeperStore.renameCategory(c, n)) saveFailed() }
         }
     }
 }

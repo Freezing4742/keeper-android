@@ -35,6 +35,8 @@ class VaultRepository(private val context: Context) {
             val dbPath = context.getDatabasePath("librecrate.db").absolutePath
             File(dbPath).parentFile?.mkdirs()
             handle = DbHandle.createEncrypted(dbPath, masterKey)
+            // перестройка индекса без секретов не удалась — хранилище открыто, причина — в журнал
+            runCatching { takeFtsUpgradeError() }.getOrNull()?.let { ErrorLogger.logWarning(context, TAG, "FTS upgrade failed: $it") }
             refreshAll()
             true
         } catch (e: Exception) {

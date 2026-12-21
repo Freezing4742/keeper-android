@@ -108,11 +108,11 @@ fun CategoryScreen(nav: Navigator, catId: String) {
                         DropdownMenuItem({ Text(tr("Переименовать"), style = txt(15, 700)) }, { menu = false; rename = true })
                         if (!def.note) DropdownMenuItem({ Text(tr("Поля категории"), style = txt(15, 700)) }, { menu = false; nav.go(Route.Fields(catId)) })
                         if (all.isNotEmpty() && !s.isHidden(catId)) DropdownMenuItem({ Text(tr("Скрыть"), style = txt(15, 700)) }, {
-                            menu = false; scope.safeLaunch { app.keeperStore.hideCategory(catId) }; nav.back()
+                            menu = false; scope.safeLaunch { if (!app.keeperStore.hideCategory(catId)) saveFailed() }; nav.back()
                         })
                         if (isFixedCategory(catId)) {
                             if (all.isEmpty()) DropdownMenuItem({ Text(tr("Убрать с главной"), style = txt(15, 700)) }, {
-                                menu = false; scope.safeLaunch { app.keeperStore.deleteCategory(col, s.cards); nav.back() }
+                                menu = false; scope.safeLaunch { if (app.keeperStore.deleteCategory(col, s.cards)) nav.back() else saveFailed() }
                             })
                         } else DropdownMenuItem({ Text(tr("Удалить категорию"), style = txt(15, 700, Red)) }, { menu = false; delete = true })
                     }
@@ -197,7 +197,7 @@ fun CategoryScreen(nav: Navigator, catId: String) {
             { nav.go(Route.Edit(null, catId, if (layout == "warr") "camera" else null)) },
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(20.dp).height(60.dp), icon = if (camera) Ic.camera else Ic.plus, height = 60.dp)
     }
-    if (rename) NameDialog(tr("Переименовать"), def.name, tr("Сохранить"), { rename = false }) { n -> rename = false; scope.safeLaunch { app.keeperStore.renameCategory(col, n) } }
+    if (rename) NameDialog(tr("Переименовать"), def.name, tr("Сохранить"), { rename = false }) { n -> rename = false; scope.safeLaunch { if (!app.keeperStore.renameCategory(col, n)) saveFailed() } }
     if (delete) ConfirmDialog(tr("Удалить категорию?"), if (all.isEmpty()) trf("Категория «{0}» пустая.", def.name) else trf("Сначала перенесите или удалите документы — в категории их {0}.", all.size),
         if (all.isEmpty()) tr("Удалить") else tr("Понятно"), { delete = false }) {
         delete = false
@@ -250,13 +250,18 @@ fun copySecret(ctx: Context, label: String, value: String) {
     }
     cm.setPrimaryClip(clip)
     if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, tr("Скопировано · очистится через минуту"), Toast.LENGTH_SHORT).show()
-    // через минуту очистить буфер — не читая его: на Android 10+ приложение в фоне буфер прочитать не может,
-    // и проверка «там ещё наше?» оставляла пароль/CVV/PIN в буфере. Очищается, если после нас здесь ничего не копировали.
+    // через минуту очистить буфер. На переднем плане — только если там всё ещё наше (скопированное человеком в
+    // другом приложении не трогаем); в фоне Android 10+ прочитать буфер не даёт — тогда очищаем не читая
+    // (иначе пароль/CVV/PIN оставались бы в буфере).
     val stamp = SystemClock.elapsedRealtime()
     lastCopy = stamp
     Handler(Looper.getMainLooper()).postDelayed({
         if (lastCopy != stamp) return@postDelayed
-        runCatching { if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", "")) }
+        runCatching {
+            val foreground = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+            val ours = !foreground || cm.primaryClip.let { c -> c != null && c.itemCount > 0 && c.getItemAt(0).text?.toString() == value }
+            if (ours) { if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", "")) }
+        }
     }, 60_000)
 }
 
@@ -354,7 +359,7 @@ fun CardScreen(nav: Navigator, cardId: String) {
     }
     if (del) ConfirmDialog(tr("Удалить документ?"), trf("«{0}» и все его страницы будут удалены на всех устройствах.", card.title), tr("Удалить"), { del = false }) {
         del = false
-        scope.safeLaunch { app.keeperStore.deleteCard(card); nav.back() }
+        scope.safeLaunch { if (app.keeperStore.deleteCard(card)) nav.back() else saveFailed() }
     }
 }
 
