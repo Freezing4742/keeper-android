@@ -679,7 +679,8 @@ hash_length = 32
         drop(conn);
 
         // Simulate an older backup that carries documents but no thumbnails.
-        std::fs::remove_file(dir_a.path().join("files/image-doc.thumb")).unwrap();
+        // keeper: импорт фото миниатюру не делает (её кладёт приложение) — файла может и не быть
+        let _ = std::fs::remove_file(dir_a.path().join("files/image-doc.thumb"));
 
         let backup_bytes = export_vault_dir(dir_a.path(), "testpass").unwrap();
 
@@ -726,7 +727,8 @@ hash_length = 32
 
         // The backup has no thumbnail: a merge must generate one for the
         // document it imports.
-        std::fs::remove_file(dir_b.path().join("files/image-doc.thumb")).unwrap();
+        // keeper: импорт фото миниатюру не делает (её кладёт приложение) — файла может и не быть
+        let _ = std::fs::remove_file(dir_b.path().join("files/image-doc.thumb"));
         let backup_b = export_vault_dir(dir_b.path(), "testpass").unwrap();
 
         let stats = merge_vault_dir(dir_a.path(), &backup_b, "testpass", "testpass").unwrap();
@@ -896,7 +898,8 @@ hash_length = 32
         drop(conn_b);
 
         // Backup without a thumbnail, as an older client would produce.
-        std::fs::remove_file(dir_b.path().join("files/image-doc.thumb")).unwrap();
+        // keeper: импорт фото миниатюру не делает (её кладёт приложение) — файла может и не быть
+        let _ = std::fs::remove_file(dir_b.path().join("files/image-doc.thumb"));
         let backup_b = export_vault_dir(dir_b.path(), "otherpass").unwrap();
 
         let stats =
