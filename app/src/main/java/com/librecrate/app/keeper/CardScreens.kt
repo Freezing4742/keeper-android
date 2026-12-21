@@ -108,7 +108,7 @@ fun CategoryScreen(nav: Navigator, catId: String) {
                         DropdownMenuItem({ Text(tr("Переименовать"), style = txt(15, 700)) }, { menu = false; rename = true })
                         if (!def.note) DropdownMenuItem({ Text(tr("Поля категории"), style = txt(15, 700)) }, { menu = false; nav.go(Route.Fields(catId)) })
                         if (all.isNotEmpty() && !s.isHidden(catId)) DropdownMenuItem({ Text(tr("Скрыть"), style = txt(15, 700)) }, {
-                            menu = false; scope.safeLaunch { if (!app.keeperStore.hideCategory(catId)) saveFailed() }; nav.back()
+                            menu = false; scope.safeLaunch { if (app.keeperStore.hideCategory(catId)) nav.back() else saveFailed() }
                         })
                         if (isFixedCategory(catId)) {
                             if (all.isEmpty()) DropdownMenuItem({ Text(tr("Убрать с главной"), style = txt(15, 700)) }, {
@@ -259,7 +259,9 @@ fun copySecret(ctx: Context, label: String, value: String) {
         if (lastCopy != stamp) return@postDelayed
         runCatching {
             val foreground = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-            val ours = !foreground || cm.primaryClip.let { c -> c != null && c.itemCount > 0 && c.getItemAt(0).text?.toString() == value }
+            // на переднем плане без фокуса ввода (разделённый экран, окно поверх) Android отдаёт null — значит, прочитать
+            // нельзя: очищаем, как в фоне; не трогаем, только если прочитали и там чужое
+            val ours = !foreground || cm.primaryClip.let { c -> c == null || (c.itemCount > 0 && c.getItemAt(0).text?.toString() == value) }
             if (ours) { if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", "")) }
         }
     }, 60_000)

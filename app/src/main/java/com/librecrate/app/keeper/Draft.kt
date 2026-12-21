@@ -22,6 +22,8 @@ object Draft {
     class Data(
         val cardId: String?, val catId: String?, val fields: Map<String, String>, val remind: Int,
         val labels: Map<String, String>, val removed: List<String>, val pages: List<PageData>,
+        /** fields — только изменённые поля (с 1.3); false — черновик прежней версии со всеми полями формы. */
+        val delta: Boolean = true,
     )
 
     private fun file(ctx: Context) = File(File(ctx.noBackupFilesDir, "keeper").apply { mkdirs() }, "draft.sec")
@@ -37,7 +39,7 @@ object Draft {
         val k = key(app) ?: return
         try {
             val j = JSONObject().put("card", d.cardId ?: JSONObject.NULL).put("cat", d.catId ?: JSONObject.NULL).put("remind", d.remind)
-                .put("f", JSONObject(d.fields)).put("labels", JSONObject(d.labels)).put("removed", JSONArray(d.removed))
+                .put("f", JSONObject(d.fields)).put("d", 1).put("labels", JSONObject(d.labels)).put("removed", JSONArray(d.removed))
                 .put("pages", JSONArray(d.pages.map { JSONObject().put("m", it.mime).put("l", it.label).put("b", Base64.encodeToString(it.bytes, Base64.NO_WRAP)) }))
             val plain = j.toString().toByteArray()
             val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
@@ -66,6 +68,7 @@ object Draft {
                 obj(j.optJSONObject("f")), j.optInt("remind", -1), obj(j.optJSONObject("labels")),
                 (0 until (j.optJSONArray("removed")?.length() ?: 0)).map { j.getJSONArray("removed").getString(it) },
                 (0 until ps.length()).map { ps.getJSONObject(it) }.map { PageData(it.optString("m"), it.optString("l"), Base64.decode(it.optString("b"), Base64.NO_WRAP)) },
+                delta = j.optInt("d", 0) == 1,
             )
         } catch (_: Exception) { null } finally { k.fill(0); Media.wipeFile(f) }
     }

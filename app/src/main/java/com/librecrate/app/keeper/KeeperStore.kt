@@ -72,10 +72,12 @@ class KeeperStore(
     suspend fun seedCategories() = lock.withLock {
         if (prefs().getBoolean("seeded", false)) return@withLock
         val have = vault.listCollections().map { it.id }.toSet()
+        var ok = true
         BASE_CATEGORIES.forEachIndexed { i, c ->
-            if (c.id !in have) vault.addCollection(Collection(id = c.id, name = c.name, icon = c.icon, sortOrder = i))
+            if (c.id !in have && !vault.addCollection(Collection(id = c.id, name = c.name, icon = c.icon, sortOrder = i))) ok = false
         }
-        prefs().edit().putBoolean("seeded", true).apply()
+        // не записалось — повторим при следующем открытии
+        if (ok) prefs().edit().putBoolean("seeded", true).apply()
     }
 
     suspend fun addCategory(name: String): String? = lock.withLock {
@@ -87,11 +89,11 @@ class KeeperStore(
 
     suspend fun renameCategory(c: Collection, name: String): Boolean = lock.withLock {
         val n = name.trim()
-        vault.updateCollection(c.id, n, c.icon, c.sortOrder, c.parentId)
+        val local = vault.updateCollection(c.id, n, c.icon, c.sortOrder, c.parentId)
         // переименование — служебным документом с постоянным id: при слиянии побеждает более поздняя правка
         val id = CATNAME_PREFIX + c.id
         val doc = vault.getDocument(id) ?: vault.importDocument(id, n, "keeper-catname:${c.id}".toByteArray(), MIME_CATNAME, "", "", null)?.let { vault.getDocument(it) }
-        val ok = doc?.let { save(it, n, "", null) } ?: false
+        val ok = (doc?.let { save(it, n, "", null) } ?: false) && local
         vault.refresh(); touched(); ok
     }
 
@@ -99,7 +101,8 @@ class KeeperStore(
     suspend fun deleteCategory(c: Collection, cards: List<Card>): Boolean = lock.withLock {
         if (cards.any { it.categoryId == c.id }) return@withLock false
         if (isFixedCategory(c.id)) return@withLock setStateLocked(c.id, STATE_REMOVED).also { vault.refresh(); touched() }
-        tombLocked("col:${c.id}")
+        // без надгробия удаление не дойдёт до других телефонов — тогда не удаляем
+        if (!tombLocked("col:${c.id}")) return@withLock false
         vault.deleteCollection(c.id).also { touched() }
     }
 
@@ -176,10 +179,10 @@ class KeeperStore(
         val ord = order ?: card.pages.map { it.doc.id }
         val lab = labels ?: card.pages.associate { it.doc.id to it.label }
         val cat = categoryId ?: fresh.collectionId
-        val ok = save(fresh, titleOf(cat, fields) ?: tr("Документ"), cardJson(fields, remindDays, ord, lab, times), cat)
+        var ok = save(fresh, titleOf(cat, fields) ?: tr("Документ"), cardJson(fields, remindDays, ord, lab, times), cat)
         // страницы переезжают вместе с карточкой в другую категорию
         if (categoryId != null && categoryId != fresh.collectionId) card.pages.forEach { p ->
-            vault.getDocument(p.doc.id)?.let { save(it, it.title, it.description, categoryId, it.author) }
+            vault.getDocument(p.doc.id)?.let { if (!save(it, it.title, it.description, categoryId, it.author)) ok = false }
         }
         touched(); ok
     }
@@ -208,19 +211,21 @@ class KeeperStore(
     }
 
     suspend fun deletePage(card: Card, page: Page): Boolean = lock.withLock {
-        tombLocked(page.doc.id)
-        val ok = vault.deleteDocumentFull(page.doc.id) || vault.getDocument(page.doc.id) == null
+        if (!tombLocked(page.doc.id)) return@withLock false
+        var ok = vault.deleteDocumentFull(page.doc.id) || vault.getDocument(page.doc.id) == null
         vault.getDocument(card.id)?.let { fresh ->
             val rest = card.pages.filter { it.doc.id != page.doc.id }
             val cur = buildCards(listOf(fresh)).firstOrNull() ?: card
-            save(fresh, fresh.title, cardJson(cur.fields, cur.remindDays, rest.map { it.doc.id }, rest.associate { it.doc.id to it.label }, cur.fieldTimes), fresh.collectionId)
+            if (!save(fresh, fresh.title, cardJson(cur.fields, cur.remindDays, rest.map { it.doc.id }, rest.associate { it.doc.id to it.label }, cur.fieldTimes), fresh.collectionId)) ok = false
         }
         touched(); ok
     }
 
     suspend fun deleteCard(card: Card) = lock.withLock {
-        card.pages.forEach { tombLocked(it.doc.id); vault.deleteDocumentFull(it.doc.id) }
-        tombLocked(card.id)
+        // сначала надгробие карточки: без него удаление не дойдёт до других телефонов — тогда ничего не удаляем.
+        // Страницы удалённой карточки уберёт и applyTombstones (страницы без карточки), даже если их надгробия не записались.
+        if (!tombLocked(card.id)) return@withLock false
+        card.pages.forEach { if (tombLocked(it.doc.id)) vault.deleteDocumentFull(it.doc.id) }
         val ok = vault.deleteDocumentFull(card.id)
         touched(); ok
     }
@@ -247,13 +252,15 @@ class KeeperStore(
         val left = vault.listDocuments()
         val liveCols = vault.listCollections().map { it.id }.toSet() - (tombs.filter { it.startsWith("col:") }.map { it.removePrefix("col:") }.toSet() - revived)
         val cardIds = left.filter { it.mimeType == MIME_CARD }.map { it.id }.toSet()
+        // надгробие не записалось — страницу не трогаем, повторит следующий tidy/синхронизация
         left.filter { it.author.startsWith(PAGE_PREFIX) && it.author.removePrefix(PAGE_PREFIX) !in cardIds }.forEach { p ->
-            tombLocked(p.id); vault.deleteDocumentFull(p.id)
+            if (tombLocked(p.id)) vault.deleteDocumentFull(p.id)
         }
         val homeless = left.filter { it.mimeType == MIME_CARD && (it.collectionId == null || it.collectionId !in liveCols) }
         if (homeless.isNotEmpty()) {
-            if (RESTORED_ID !in liveCols) vault.addCollection(Collection(id = RESTORED_ID, name = tr("Восстановленные"), icon = "folder", sortOrder = 999))
-            homeless.forEach { c ->
+            // папка не создалась — карточки не переносим (повторит следующий tidy/синхронизация)
+            val home = RESTORED_ID in liveCols || vault.addCollection(Collection(id = RESTORED_ID, name = tr("Восстановленные"), icon = "folder", sortOrder = 999))
+            if (home) homeless.forEach { c ->
                 save(c, c.title, c.description, RESTORED_ID)
                 left.filter { it.author == PAGE_PREFIX + c.id }.forEach { p -> save(p, p.title, p.description, RESTORED_ID, p.author) }
             }
@@ -270,9 +277,10 @@ class KeeperStore(
 
     // ------------------------------------------------------------------ внутреннее
 
-    private suspend fun tombLocked(id: String) {
+    /** Надгробие (отметка удаления для других устройств). false — не записалось. */
+    private suspend fun tombLocked(id: String): Boolean {
         val tid = "t-" + UUID.randomUUID()
-        vault.importDocument(tid, id, "tomb:$id".toByteArray(), MIME_TOMB, "", "", null)
+        return vault.importDocument(tid, id, "tomb:$id".toByteArray(), MIME_TOMB, "", "", null) != null
     }
 
     private suspend fun save(d: Document, title: String, description: String, collectionId: String?, author: String = d.author) =

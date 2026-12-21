@@ -140,7 +140,8 @@ fun SettingsScreen(nav: Navigator) {
         scope.launch {
             val ok = withContext(Dispatchers.Default) { app.encryptionManager.checkPassword(old) && app.encryptionManager.changePassword(old, new) }
             if (ok) {
-                app.keeperSync.updateVaultPassword(new)
+                // в задаче приложения: уход с экрана не обрывает; ждёт идущую синхронизацию (общий замок)
+                app.appScope.launch { app.keeperSync.updateVaultPassword(new) }
                 if (app.keeperSync.state.value.connected) Toast.makeText(ctx, tr("Пароль изменён. На других устройствах введите новый пароль в разделе «Синхронизация»"), Toast.LENGTH_LONG).show()
                 else Toast.makeText(ctx, tr("Пароль изменён"), Toast.LENGTH_SHORT).show()
                 changePw = false

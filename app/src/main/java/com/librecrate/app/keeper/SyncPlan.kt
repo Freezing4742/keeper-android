@@ -9,8 +9,10 @@ import org.json.JSONObject
  *  - skipped — имя копии → handle и время версии, которая не открылась текущим паролем.
  *
  * Пропущенная копия не качается снова, пока её handle тот же и пароль здесь не менялся (при смене пароля skipped
- * очищается). Пароль просим, пока в папке есть пропущенная копия новее всех слитых чужих копий (пароль, похоже,
- * сменили на другом устройстве). Записи о копиях, которых в папке больше нет или которые обновились, убираются.
+ * очищается). Пароль просим, если пропущена копия телефона, которая раньше здесь открывалась (на одном из двух
+ * телефонов сменили пароль), или пропущенная копия новее всех слитых. Копия, которая здесь ни разу не открывалась и
+ * старше слитых (например, давняя копия под прежним паролем), — только строкой в разделе синхронизации.
+ * Записи о копиях, которых в папке больше нет или которые обновились, убираются.
  */
 object SyncPlan {
     data class Copy(val name: String, val handle: String, val mtime: Long)
@@ -44,12 +46,18 @@ object SyncPlan {
     fun toMerge(others: List<Copy>, seen: Map<String, String>, skipped: Map<String, Skip>): List<Copy> =
         others.filter { seen[it.name] != it.handle && skipped[it.name]?.handle != it.handle }.sortedByDescending { it.mtime }
 
-    /** Нужен пароль другого устройства: пропущенная копия (ещё лежит в папке) новее всех слитых. */
-    fun needsPassword(others: List<Copy>, seen: Map<String, String>, skipped: Map<String, Skip>): Boolean {
-        val newestSkipped = others.filter { skipped[it.name]?.handle == it.handle }.maxOfOrNull { it.mtime } ?: return false
+    /**
+     * Копии, из-за которых просим пароль: пропущенные (ещё лежат в папке в той же версии), если копия этого телефона
+     * раньше здесь открывалась (seen есть — пароль разошёлся с тех пор) или она новее всех слитых.
+     */
+    fun passwordConflicts(others: List<Copy>, seen: Map<String, String>, skipped: Map<String, Skip>): List<Copy> {
         val newestOk = others.filter { seen[it.name] == it.handle }.maxOfOrNull { it.mtime } ?: 0L
-        return newestSkipped > newestOk
+        return others.filter { skipped[it.name]?.handle == it.handle && (seen.containsKey(it.name) || it.mtime > newestOk) }
+            .sortedByDescending { it.mtime }
     }
+
+    fun needsPassword(others: List<Copy>, seen: Map<String, String>, skipped: Map<String, Skip>): Boolean =
+        passwordConflicts(others, seen, skipped).isNotEmpty()
 
     /** Порядок проб нового пароля: сначала пропущенные копии, потом остальные — свежие первыми. */
     fun adoptOrder(others: List<Copy>, skipped: Map<String, Skip>): List<Copy> =

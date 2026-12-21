@@ -85,12 +85,16 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     val def = s.def(catId) ?: BASE_CATEGORIES.last()
     val cfg = s.cfg(catId)
     // в форме: даты дд.мм.гггг, срок карты мм/гг (хранится последним днём месяца)
+    // исходные поля: документ формы или документ черновика — в том виде, в каком он сейчас в хранилище
+    // (с правками, пришедшими с другого телефона, пока висел черновик)
     val initialFields = remember {
-        val f0 = card?.fields ?: emptyMap()
-        val monthKeys = (card?.categoryId?.let { knownCategory(it) }?.fieldsFor(f0) ?: emptyList()).filter { it.kind == FieldKind.MONTH }.map { it.key }.toSet()
+        val base = card ?: draft?.cardId?.let { id -> s.cards.firstOrNull { it.id == id } }
+        val f0 = base?.fields ?: emptyMap()
+        val monthKeys = (base?.categoryId?.let { knownCategory(it) }?.fieldsFor(f0) ?: emptyList()).filter { it.kind == FieldKind.MONTH }.map { it.key }.toSet()
         f0.mapValues { (k, v) -> if (k in monthKeys) dateToMonth(v) else if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(v.trim())) inputDate(v) else v }
     }
-    val fields = remember { mutableStateOf(draft?.fields ?: initialFields) }
+    // черновик хранит только изменённые человеком поля — накладываются на текущие (прежний формат — все поля формы)
+    val fields = remember { mutableStateOf(draft?.let { d -> if (d.delta) initialFields + d.fields else d.fields } ?: initialFields) }
     var remind by remember { mutableStateOf(draft?.remind ?: card?.remindDays ?: -1) }
     // по умолчанию — напоминание категории (из «Полей категории» или её описания)
     val effRemind = if (remind < 0) catRemind(def, cfg) else remind
@@ -136,8 +140,11 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     val saveDraft = remember { mutableStateOf<() -> Unit>({}) }
     saveDraft.value = {
         // прививки — в поля черновика (форма восстановит их из "vac")
-        val draftFields = if (def.layout == "pet") fields.value + ("vac" to vaccinationsJson(vac)) else fields.value
-        if (dirty && !busy) Draft.save(app, Draft.Data(card?.id ?: savedId, catId, draftFields, remind, labels.value, removed.toList(),
+        val vacChanged = def.layout == "pet" && vac.toList() != parseVaccinations(initialFields["vac"])
+        val draftFields = if (vacChanged) fields.value + ("vac" to vaccinationsJson(vac)) else fields.value
+        // только изменённые поля (удалённые — пустыми): при восстановлении не затрут правку с другого телефона
+        val delta = draftFields.filter { (k, v) -> v != (initialFields[k] ?: "") } + (initialFields.keys - draftFields.keys).associateWith { "" }
+        if (dirty && !busy) Draft.save(app, Draft.Data(card?.id ?: savedId, catId, delta, remind, labels.value, removed.toList(),
             pending.mapNotNull { p -> runCatching { Draft.PageData(p.mime, p.label, p.file.readBytes()) }.getOrNull() }))
     }
     DisposableEffect(Unit) {
@@ -223,7 +230,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                     val fresh = st.current().cards.firstOrNull { it.id == target.id }
                     if (fresh == null) null else {
                         val labs = fresh.pages.associate { it.doc.id to (newLabels[it.doc.id] ?: it.label) }
-                        if (!st.updateCard(fresh, cid, if (retry != null) out else changed, effRemind, labels = labs)) ok = false
+                        if (!st.updateCard(fresh, cid, changed, effRemind, labels = labs)) ok = false
                         target.id
                     }
                 }

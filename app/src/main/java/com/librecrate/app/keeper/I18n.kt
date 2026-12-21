@@ -56,7 +56,6 @@ object I18n {
     "В ответе MEGA нет корня облака" to arrayOf("MEGA response has no cloud root", "MEGA-Antwort enthält kein Cloud-Stammverzeichnis"),
     "В телефоне изменились отпечатки — войдите паролем и включите вход по отпечатку заново" to arrayOf("Fingerprints on the phone have changed — sign in with your password and turn on fingerprint sign-in again", "Die Fingerabdrücke auf dem Telefon haben sich geändert — mit Passwort anmelden und die Fingerabdruck-Anmeldung erneut aktivieren"),
     "ВХОД" to arrayOf("SIGN-IN", "ANMELDUNG"),
-    "Введите новый пароль хранителя — здесь он заменит старый." to arrayOf("Enter the new Keeper password — it will replace the old one here.", "Neues Hüter-Passwort eingeben — es ersetzt hier das alte."),
     "Введите почту и пароль MEGA" to arrayOf("Enter your MEGA email and password", "MEGA-E-Mail und -Passwort eingeben"),
     "Введите текущий пароль этого телефона и новый пароль (не короче 8 символов)" to arrayOf("Enter this phone's current password and a new password (at least 8 characters)", "Aktuelles Passwort dieses Telefons und ein neues Passwort (mindestens 8 Zeichen) eingeben"),
     "Ввести пароль" to arrayOf("Enter password", "Passwort eingeben"),
@@ -185,7 +184,6 @@ object I18n {
     "Новое хранилище" to arrayOf("New vault", "Neuer Tresor"),
     "Новый документ" to arrayOf("New document", "Neues Dokument"),
     "Новый пароль" to arrayOf("New password", "Neues Passwort"),
-    "Новый пароль (как на другом устройстве)" to arrayOf("New password (as on the other device)", "Neues Passwort (wie auf dem anderen Gerät)"),
     "Номер" to arrayOf("Number", "Nummer"),
     "Номер документа" to arrayOf("Document number", "Dokumentnummer"),
     "Номер полиса" to arrayOf("Policy number", "Policennummer"),
@@ -214,7 +212,6 @@ object I18n {
     "Пароль для копии" to arrayOf("Backup password", "Passwort für die Sicherung"),
     "Пароль изменён" to arrayOf("Password changed", "Passwort geändert"),
     "Пароль изменён. На других устройствах введите новый пароль в разделе «Синхронизация»" to arrayOf("Password changed. On other devices enter the new password in the “Sync” section", "Passwort geändert. Auf anderen Geräten das neue Passwort im Bereich „Synchronisierung“ eingeben"),
-    "Пароль сменили на другом устройстве" to arrayOf("The password was changed on another device", "Das Passwort wurde auf einem anderen Gerät geändert"),
     "Пароль хранилища" to arrayOf("Vault password", "Tresor-Passwort"),
     "Пароль хранителя" to arrayOf("Keeper password", "Hüter-Passwort"),
     "Пароль шифрует все документы. Восстановить его нельзя — запишите в надёжном месте." to arrayOf("The password encrypts all documents. It cannot be recovered — write it down somewhere safe.", "Das Passwort verschlüsselt alle Dokumente. Es lässt sich nicht wiederherstellen — an einem sicheren Ort notieren."),
@@ -563,7 +560,14 @@ object I18n {
     "Телефон {0} на старой версии — изменения дойдут после обновления" to arrayOf("Phone {0} runs an old version — changes will reach it after it updates", "Telefon {0} hat eine alte Version — Änderungen kommen nach dem Update an"),
     "Не удалось сохранить — попробуйте ещё раз" to arrayOf("Couldn't save — please try again", "Speichern fehlgeschlagen — bitte erneut versuchen"),
     "Копия не открывается текущим паролем и пропущена: {0}" to arrayOf("Copy can't be opened with the current password and was skipped: {0}", "Kopie lässt sich mit dem aktuellen Passwort nicht öffnen und wurde übersprungen: {0}"),
-    "Не удалось добавить страниц: {0} — они остались в форме, нажмите «Сохранить» ещё раз" to arrayOf("Pages not added: {0} — they stay in the form, tap “Save” again", "Seiten nicht hinzugefügt: {0} — sie bleiben im Formular, tippen Sie erneut auf „Speichern“")
+    "Не удалось добавить страниц: {0} — они остались в форме, нажмите «Сохранить» ещё раз" to arrayOf("Pages not added: {0} — they stay in the form, tap “Save” again", "Seiten nicht hinzugefügt: {0} — sie bleiben im Formular, tippen Sie erneut auf „Speichern“"),
+    "На телефоне {0} другой пароль" to arrayOf("The phone {0} has a different password", "Das Telefon {0} hat ein anderes Passwort"),
+    "На телефонах {0} другой пароль" to arrayOf("The phones {0} have a different password", "Die Telefone {0} haben ein anderes Passwort"),
+    "Введите его здесь или смените пароль на том телефоне." to arrayOf("Enter it here or change the password on that phone.", "Geben Sie es hier ein oder ändern Sie das Passwort auf jenem Telefon."),
+    "Введите его здесь или смените пароль на тех телефонах." to arrayOf("Enter it here or change the password on those phones.", "Geben Sie es hier ein oder ändern Sie das Passwort auf jenen Telefonen."),
+    "Пароль того телефона" to arrayOf("That phone's password", "Passwort jenes Telefons"),
+    "общая копия прежней версии" to arrayOf("shared copy from an older version", "gemeinsame Kopie einer älteren Version"),
+    "«{0}»" to arrayOf("“{0}”", "„{0}“")
     )
 
     fun t(ru: String): String = if (lang == 0) ru else T[ru]?.get(lang - 1) ?: ru

@@ -152,10 +152,11 @@ fun SyncScreen(nav: Navigator) {
                     }
                     WhiteCard {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(tr("Пароль сменили на другом устройстве"), style = head(16))
-                            Text(tr("Введите новый пароль хранителя — здесь он заменит старый."), style = txt(13, 700, Ink2))
+                            val names = st.passwordDevices.joinToString(", ") { trf("«{0}»", it) }
+                            Text(if (st.passwordDevices.size > 1) trf("На телефонах {0} другой пароль", names) else trf("На телефоне {0} другой пароль", names), style = head(16))
+                            Text(if (st.passwordDevices.size > 1) tr("Введите его здесь или смените пароль на тех телефонах.") else tr("Введите его здесь или смените пароль на том телефоне."), style = txt(13, 700, Ink2))
                             KField(tr("Текущий пароль этого телефона"), oldPw, { oldPw = it }, Modifier.fillMaxWidth(), password = true)
-                            KField(tr("Новый пароль (как на другом устройстве)"), newPw, { newPw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::adopt)
+                            KField(tr("Пароль того телефона"), newPw, { newPw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::adopt)
                             BigButton(tr("Применить"), ::adopt, Modifier.fillMaxWidth(), enabled = !busy)
                         }
                     }
@@ -183,7 +184,7 @@ fun SyncScreen(nav: Navigator) {
                 Text(tr("Синхронизация идёт, пока приложение открыто."), style = txt(12, 600, Ink2))
 
                 // копии под прежним паролем (например, старая копия до смены пароля) пропускаются, синхронизация идёт дальше
-                if (!st.needsCloudPassword) app.keeperSync.skippedDevices().takeIf { it.isNotEmpty() }?.let { names ->
+                app.keeperSync.skippedDevices().takeIf { it.isNotEmpty() }?.let { names ->
                     Text(trf("Копия не открывается текущим паролем и пропущена: {0}", names.joinToString(", ")), style = txt(12, 700, Color(0xFF8A4300)))
                 }
                 if (st.devices.isNotEmpty()) {

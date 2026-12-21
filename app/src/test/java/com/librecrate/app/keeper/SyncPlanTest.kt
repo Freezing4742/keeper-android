@@ -11,7 +11,7 @@ import org.junit.Test
  */
 class SyncPlanTest {
     private class Phone(var password: String) {
-        var seen = "{}"; var skipped = "{}"; var needsPassword = false; val downloads = mutableListOf<String>()
+        var seen = "{}"; var skipped = "{}"; var needsPassword = false; var conflicts = listOf<String>(); val downloads = mutableListOf<String>()
         fun sync(folder: List<SyncPlan.Copy>, passwordOf: Map<String, String>) {
             val seenM = SyncPlan.parseSeen(seen)
             val sk = SyncPlan.cleanSkipped(folder, SyncPlan.parseSkipped(skipped))
@@ -22,8 +22,11 @@ class SyncPlanTest {
             }
             skipped = SyncPlan.skippedJson(sk)
             needsPassword = SyncPlan.needsPassword(folder, seenM, sk)
+            conflicts = SyncPlan.passwordConflicts(folder, seenM, sk).map { it.name }
         }
         fun changePassword(p: String) { password = p; skipped = "{}" } // как updateVaultPassword
+        fun disconnect() { seen = "{}"; skipped = "{}" }                 // как disconnect
+        fun connect() { seen = "{}"; skipped = "{}" }                    // как connect
     }
 
     @Test fun passwordChangedElsewhere_twoSyncsInARow() {
@@ -64,5 +67,52 @@ class SyncPlanTest {
         val folder = listOf(SyncPlan.Copy("x", "1", 500), SyncPlan.Copy("y", "2", 100), SyncPlan.Copy("z", "3", 300))
         val order = SyncPlan.adoptOrder(folder, mapOf("y" to SyncPlan.Skip("2", 100)))
         assertEquals(listOf("y", "x", "z"), order.map { it.name })
+    }
+
+    @Test fun thirdPhoneWithOldPasswordUploadedLast() {
+        // A, B, C под паролем old; все копии слиты на A и на B
+        val pw = mutableMapOf("a1" to "old", "b1" to "old", "c1" to "old")
+        val a = Phone("old"); val b = Phone("old")
+        a.sync(listOf(SyncPlan.Copy("vault2-B.lcv2", "b1", 100), SyncPlan.Copy("vault2-C.lcv2", "c1", 110)), pw)
+        b.sync(listOf(SyncPlan.Copy("vault2-A.lcv2", "a1", 105), SyncPlan.Copy("vault2-C.lcv2", "c1", 110)), pw)
+        // B сменил пароль (копия 200), C со старым выгрузился позже (300)
+        b.changePassword("new"); pw["b2"] = "new"; pw["c2"] = "old"
+        val forA = listOf(SyncPlan.Copy("vault2-B.lcv2", "b2", 200), SyncPlan.Copy("vault2-C.lcv2", "c2", 300))
+        a.sync(forA, pw)
+        assertTrue("на A просим пароль: копия B раньше открывалась, хотя C свежее", a.needsPassword)
+        assertEquals(listOf("vault2-B.lcv2"), a.conflicts)
+        // на B: свежая копия C под старым паролем — раньше открывалась, просим (назван телефон C)
+        val forB = listOf(SyncPlan.Copy("vault2-A.lcv2", "a1", 105), SyncPlan.Copy("vault2-C.lcv2", "c2", 300))
+        b.sync(forB, pw)
+        assertEquals(listOf("vault2-C.lcv2"), b.conflicts)
+        // A принял пароль B: B сливается; копия C (c2) уже слита — пока не просим
+        a.changePassword("new"); a.sync(forA, pw)
+        assertTrue(a.conflicts.isEmpty())
+        // C снова выгрузился под старым паролем — копия раньше открывалась, A просит (назван C)
+        pw["c3"] = "old"
+        a.sync(listOf(SyncPlan.Copy("vault2-B.lcv2", "b2", 200), SyncPlan.Copy("vault2-C.lcv2", "c3", 400)), pw)
+        assertEquals(listOf("vault2-C.lcv2"), a.conflicts)
+    }
+
+    @Test fun disconnectChangePasswordConnect() {
+        val pw = mapOf("b1" to "old")
+        val folder = listOf(SyncPlan.Copy("vault2-B.lcv2", "b1", 100))
+        val a = Phone("old")
+        a.sync(folder, pw); assertFalse(a.needsPassword)
+        // отключили MEGA, сменили пароль здесь, подключили снова
+        a.disconnect(); a.changePassword("new"); a.connect()
+        a.sync(folder, pw)
+        assertTrue("после подключения копия B под другим паролем — просим", a.needsPassword)
+        assertEquals(listOf("vault2-B.lcv2"), a.conflicts)
+        // старых пометок нет: копия пробовалась заново
+        assertEquals(2, a.downloads.size)
+    }
+
+    @Test fun neverOpenedOlderCopy_onlyNoted() {
+        val a = Phone("new")
+        val folder = listOf(SyncPlan.Copy("vault-X.lcv", "x1", 10), SyncPlan.Copy("vault2-B.lcv2", "b1", 300))
+        a.sync(folder, mapOf("x1" to "old", "b1" to "new"))
+        assertFalse(a.needsPassword)
+        assertEquals(setOf("vault-X.lcv"), SyncPlan.parseSkipped(a.skipped).keys)
     }
 }

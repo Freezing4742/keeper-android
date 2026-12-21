@@ -66,11 +66,14 @@ class KeeperSync(
         val lastAt: Long = 0, val lastError: String? = null, val used: Long = 0, val total: Long = 0,
         val vaultBytes: Long = 0, val devices: List<Device> = emptyList(),
         val autoOnChange: Boolean = true, val intervalMin: Int = 15, val wifiOnly: Boolean = true,
-        /** Пароль копии в облаке не подходит: на другом устройстве сменили пароль хранителя. */
-        val needsCloudPassword: Boolean = false,
+        /** Телефоны, чьи копии не открываются здешним паролем, хотя раньше открывались или новее слитых. */
+        val passwordDevices: List<String> = emptyList(),
         /** Сколько документов удалено здесь по удалению на другом устройстве (за последнюю синхронизацию). */
         val removedByOthers: Int = 0,
-    )
+    ) {
+        /** Пароль хранителя здесь и на другом телефоне разошёлся: просим ввести его или сменить там. */
+        val needsCloudPassword: Boolean get() = passwordDevices.isNotEmpty()
+    }
 
     private val p = ctx.getSharedPreferences("keeper_sync", Context.MODE_PRIVATE)
     private val mutex = Mutex()
@@ -82,13 +85,27 @@ class KeeperSync(
         if (p.contains("session") || p.contains("vaultPw")) p.edit().remove("session").remove("vaultPw").putBoolean("connected", false).apply()
     }
 
-    private fun loadState() = State(
-        connected = p.getBoolean("connected", false) && secretFile().exists(), email = p.getString("email", "") ?: "", lastAt = p.getLong("lastAt", 0),
-        lastError = p.getString("lastError", null), used = p.getLong("used", 0), total = p.getLong("total", 0),
-        vaultBytes = p.getLong("vaultBytes", 0), devices = parseDevices(p.getString("devices", null)),
-        autoOnChange = p.getBoolean("autoOnChange", true), intervalMin = p.getInt("intervalMin", 15), wifiOnly = p.getBoolean("wifiOnly", true),
-        needsCloudPassword = p.getBoolean("needsCloudPassword", false), removedByOthers = p.getInt("removedByOthers", 0),
-    )
+    private fun loadState(): State {
+        val devices = parseDevices(p.getString("devices", null))
+        return State(
+            connected = p.getBoolean("connected", false) && secretFile().exists(), email = p.getString("email", "") ?: "", lastAt = p.getLong("lastAt", 0),
+            lastError = p.getString("lastError", null), used = p.getLong("used", 0), total = p.getLong("total", 0),
+            vaultBytes = p.getLong("vaultBytes", 0), devices = devices,
+            autoOnChange = p.getBoolean("autoOnChange", true), intervalMin = p.getInt("intervalMin", 15), wifiOnly = p.getBoolean("wifiOnly", true),
+            passwordDevices = conflictNames().map { copyLabel(it, devices) }.distinct(), removedByOthers = p.getInt("removedByOthers", 0),
+        )
+    }
+
+    private fun conflictNames(): List<String> = runCatching {
+        val a = org.json.JSONArray(p.getString("pwConflicts", null) ?: "[]"); (0 until a.length()).map { a.getString(it) }
+    }.getOrDefault(emptyList())
+
+    /** Имя телефона по имени файла копии (из записок устройств); общая копия прежней версии — своим названием. */
+    private fun copyLabel(copy: String, devices: List<Device>): String {
+        if (copy == LEGACY_NAME) return tr("общая копия прежней версии")
+        val id = copy.removePrefix(COPY2_PREFIX).removePrefix(COPY_PREFIX).removeSuffix(COPY2_EXT).removeSuffix(COPY_EXT)
+        return devices.firstOrNull { it.id == id }?.name ?: copy
+    }
 
     val deviceId: String get() = p.getString("deviceId", null) ?: UUID.randomUUID().toString().also { p.edit().putString("deviceId", it).apply() }
     var deviceName: String
@@ -113,31 +130,40 @@ class KeeperSync(
     // ------------------------------------------------------------------ вход / выход
 
     /** Подключить MEGA (хранилище открыто). vaultPassword — пароль хранителя (уже проверен вызывающим). */
-    suspend fun connect(email: String, password: String, twoFa: String?, vaultPassword: String) = withContext(Dispatchers.IO) {
-        val client = MegaClient()
-        val s = client.login(email.trim(), password, twoFa?.trim()?.takeIf { it.isNotEmpty() })
-        saveSecrets(Secrets(s.toJson(), vaultPassword))
-        p.edit().putBoolean("connected", true).putString("email", email.trim()).remove("seen").putLong("syncedGen", -1)
-            .remove("lastError").putBoolean("needsCloudPassword", false).apply()
-        _state.value = loadState()
+    suspend fun connect(email: String, password: String, twoFa: String?, vaultPassword: String) = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val client = MegaClient()
+            val s = client.login(email.trim(), password, twoFa?.trim()?.takeIf { it.isNotEmpty() })
+            saveSecrets(Secrets(s.toJson(), vaultPassword))
+            // пометки о пропущенных копиях — от прошлого подключения (пароль мог смениться, пока MEGA была отключена)
+            p.edit().putBoolean("connected", true).putString("email", email.trim()).remove("seen").remove("skipped").remove("pwConflicts")
+                .putLong("syncedGen", -1).remove("lastError").apply()
+            _state.value = loadState()
+        }
     }
 
-    suspend fun disconnect() = withContext(Dispatchers.IO) {
-        runCatching { client(secrets())?.logout() }
-        wipeSecrets()
-        p.edit().putBoolean("connected", false).remove("email").remove("seen").remove("devices")
-            .remove("used").remove("total").remove("lastError").remove("needsCloudPassword").apply()
-        _state.value = loadState()
+    suspend fun disconnect() = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching { client(secrets())?.logout() }
+            wipeSecrets()
+            p.edit().putBoolean("connected", false).remove("email").remove("seen").remove("skipped").remove("pwConflicts").remove("devices")
+                .remove("used").remove("total").remove("lastError").apply()
+            _state.value = loadState()
+        }
     }
 
-    /** Пароль хранителя сменили на этом телефоне — запомнить новый для синхронизации и выгрузить копию под ним. */
-    fun updateVaultPassword(newPassword: String) {
-        val sec = secrets() ?: return
-        saveSecrets(sec.copy(vaultPw = newPassword))
+    /**
+     * Пароль хранителя сменили на этом телефоне — запомнить новый для синхронизации и выгрузить копию под ним.
+     * Под тем же замком, что синхронизация: идущая синхронизация (со старым паролем) не перезапишет отметки после.
+     */
+    suspend fun updateVaultPassword(newPassword: String) = mutex.withLock { withContext(Dispatchers.IO) { updateVaultPasswordLocked(newPassword) } }
+
+    private fun updateVaultPasswordLocked(newPassword: String) {
+        // MEGA отключена — секретов нет, но отметки ставим: при подключении копия уйдёт под новым паролем
+        secrets()?.let { saveSecrets(it.copy(vaultPw = newPassword)) }
         // своя копия уходит заново под новым паролем; своя копия прежней версии (под старым паролем) — в корзину MEGA;
         // пропущенные из-за пароля чужие копии — попробовать снова
-        p.edit().putLong("syncedGen", -1).putBoolean("needsCloudPassword", false).putBoolean("trashLegacyMine", true)
-            .remove("skipped").apply()
+        p.edit().putLong("syncedGen", -1).putBoolean("trashLegacyMine", true).remove("skipped").remove("pwConflicts").apply()
         _state.value = loadState()
     }
 
@@ -145,7 +171,7 @@ class KeeperSync(
      * Пароль хранителя сменили на другом устройстве: копии в облаке под новым паролем. Проверяем его на одной из
      * чужих копий, затем меняем пароль здесь (oldLocal — текущий пароль этого телефона) и запоминаем для синхронизации.
      */
-    suspend fun adoptCloudPassword(oldLocal: String, newPassword: String): String? = withContext(Dispatchers.IO) {
+    suspend fun adoptCloudPassword(oldLocal: String, newPassword: String): String? = mutex.withLock { withContext(Dispatchers.IO) {
         val sec = secrets() ?: return@withContext tr("MEGA не подключена")
         if (!keys.checkPassword(oldLocal)) return@withContext tr("Неверный текущий пароль этого телефона")
         try {
@@ -156,26 +182,32 @@ class KeeperSync(
             val others = copies(folder).filter { !isMine(it.name) }
             if (others.isEmpty()) return@withContext tr("В MEGA нет копий других устройств")
             val order = SyncPlan.adoptOrder(others.map { SyncPlan.Copy(it.name, it.handle, it.mtime) }, SyncPlan.parseSkipped(p.getString("skipped", null)))
-            var opened = false
+            var opened: SyncPlan.Copy? = null
+            var failed: String? = null
             for (c in order) {
                 val node = others.first { it.name == c.name }
                 val tmp = File(Media.tmpDir(ctx), "probe-${UUID.randomUUID()}.lcv")
                 try {
                     client.downloadToFile(node, tmp)
                     when (val r = store.exclusive { vault.mergeBackupFile(tmp, newPassword) }) {
-                        is VaultRepository.MergeOutcome.Ok -> { opened = true }
+                        is VaultRepository.MergeOutcome.Ok -> { opened = c }
                         VaultRepository.MergeOutcome.WrongPassword -> {}
-                        is VaultRepository.MergeOutcome.Failed -> return@withContext trf("Не удалось открыть копию: {0}", r.reason)
+                        // повреждённая копия не обрывает перебор — пробуем следующую
+                        is VaultRepository.MergeOutcome.Failed -> { failed = r.reason }
                     }
                 } finally { Media.wipeFile(tmp) }
-                if (opened) break
+                if (opened != null) break
             }
-            if (!opened) return@withContext tr("Этот пароль не подходит и к копии в облаке")
+            val got = opened ?: return@withContext failed?.let { trf("Не удалось открыть копию: {0}", it) } ?: tr("Этот пароль не подходит и к копии в облаке")
             if (!keys.changePassword(oldLocal, newPassword)) return@withContext tr("Не удалось сменить пароль на этом телефоне")
-            updateVaultPassword(newPassword)
+            // слитая копия — в seen; удаления с того телефона применяются сразу
+            p.edit().putString("seen", SyncPlan.seenJson(SyncPlan.parseSeen(p.getString("seen", null)).also { it[got.name] = got.handle }))
+                .putBoolean("tombPending", true).apply()
+            updateVaultPasswordLocked(newPassword)
+            applyPendingTombstones()
             null
         } catch (e: MegaException) { e.message ?: tr("Ошибка MEGA") }
-    }
+    } }
 
     /**
      * Новый телефон: скачать самую свежую копию из MEGA, восстановить хранилище, открыть его (onRestored — проверка
@@ -187,12 +219,18 @@ class KeeperSync(
             val s = client.login(email.trim(), password, twoFa?.trim()?.takeIf { it.isNotEmpty() })
             val folder = client.openFolder(FOLDER)
             val all = copies(folder).sortedByDescending { it.mtime }
-            val first = all.firstOrNull() ?: return@withContext trf("В MEGA нет копии хранителя (папка /{0} пуста)", FOLDER)
-            val tmp = File(Media.tmpDir(ctx), "restore-${UUID.randomUUID()}.lcv")
-            try {
-                client.downloadToFile(first, tmp)
-                if (!backup.restoreBackupFile(tmp, vaultPassword)) return@withContext tr("Не удалось открыть копию — проверьте пароль хранителя")
-            } finally { Media.wipeFile(tmp) }
+            if (all.isEmpty()) return@withContext trf("В MEGA нет копии хранителя (папка /{0} пуста)", FOLDER)
+            // свежие первыми, пока одна не откроется этим паролем (самая свежая может быть под другим паролем
+            // или повреждена); копия под другим паролем ничего не записывает — следующая пробуется с чистого места
+            var first: MegaNode? = null
+            for (n in all) {
+                val tmp = File(Media.tmpDir(ctx), "restore-${UUID.randomUUID()}.lcv")
+                try {
+                    client.downloadToFile(n, tmp)
+                    if (backup.restoreBackupFile(tmp, vaultPassword)) { first = n; break }
+                } finally { Media.wipeFile(tmp) }
+            }
+            if (first == null) return@withContext tr("Не удалось открыть копию — проверьте пароль хранителя")
             if (!onRestored()) return@withContext tr("Копия восстановлена, но пароль не подошёл")
             saveSecrets(Secrets(s.toJson(), vaultPassword))
             p.edit().putBoolean("connected", true).putString("email", email.trim()).putString("seen", JSONObject().put(first.name, first.handle).toString())
@@ -261,34 +299,38 @@ class KeeperSync(
 
         // 1. Чужие копии, изменившиеся с прошлого раза: скачать и слить (под замком хранителя — правки ждут).
         //    Копия, которая не открывается текущим паролем, пропускается с пометкой (в seen не попадает) и не качается
-        //    снова, пока не обновится или пароль здесь не сменят. Пароль просим, пока такая копия новее всех слитых.
+        //    снова, пока не обновится или пароль здесь не сменят. Пароль просим, если такая копия раньше здесь открывалась
+        //    или она новее всех слитых (SyncPlan.passwordConflicts); остальные пропущенные — строкой в разделе.
         //    Пометки сохраняются сразу: обрыв посреди цикла их не теряет.
-        var changedHere = false
-        val others = copies(folder).filter { !isMine(it.name) }.map { SyncPlan.Copy(it.name, it.handle, it.mtime) }
+                val others = copies(folder).filter { !isMine(it.name) }.map { SyncPlan.Copy(it.name, it.handle, it.mtime) }
         val skipped = SyncPlan.cleanSkipped(others, SyncPlan.parseSkipped(p.getString("skipped", null)))
         p.edit().putString("skipped", SyncPlan.skippedJson(skipped)).apply()
-        for (c in SyncPlan.toMerge(others, seen, skipped)) {
-            if (!vault.isOpen()) throw SyncProblem(tr("Хранилище заблокировано")) // заблокировали посреди синхронизации
-            val n = folder.children.first { it.handle == c.handle }
-            val tmp = File(Media.tmpDir(ctx), "in-${UUID.randomUUID()}.lcv")
-            try {
-                client.downloadToFile(n, tmp)
-                when (val r = store.exclusive { vault.mergeBackupFile(tmp, sec.vaultPw) }) {
-                    is VaultRepository.MergeOutcome.Ok -> {
-                        if (r.stats.documentsAdded + r.stats.documentsUpdated > 0u || r.stats.collectionsAdded > 0u) changedHere = true
-                        seen[c.name] = c.handle; skipped.remove(c.name)
+        try {
+            for (c in SyncPlan.toMerge(others, seen, skipped)) {
+                if (!vault.isOpen()) throw SyncProblem(tr("Хранилище заблокировано")) // заблокировали посреди синхронизации
+                val n = folder.children.first { it.handle == c.handle }
+                val tmp = File(Media.tmpDir(ctx), "in-${UUID.randomUUID()}.lcv")
+                var merged = false
+                try {
+                    client.downloadToFile(n, tmp)
+                    when (val r = store.exclusive { vault.mergeBackupFile(tmp, sec.vaultPw) }) {
+                        is VaultRepository.MergeOutcome.Ok -> {
+                            merged = r.stats.documentsAdded + r.stats.documentsUpdated > 0u || r.stats.collectionsAdded > 0u
+                            seen[c.name] = c.handle; skipped.remove(c.name)
+                        }
+                        VaultRepository.MergeOutcome.WrongPassword -> { skipped[c.name] = SyncPlan.Skip(c.handle, c.mtime) }
+                        is VaultRepository.MergeOutcome.Failed -> throw SyncProblem(trf("Не удалось слить копию устройства ({0})", r.reason))
                     }
-                    VaultRepository.MergeOutcome.WrongPassword -> { skipped[c.name] = SyncPlan.Skip(c.handle, c.mtime) }
-                    is VaultRepository.MergeOutcome.Failed -> throw SyncProblem(trf("Не удалось слить копию устройства ({0})", r.reason))
-                }
-            } finally { Media.wipeFile(tmp) }
-            p.edit().putString("seen", SyncPlan.seenJson(seen)).putString("skipped", SyncPlan.skippedJson(skipped)).apply()
-        }
-        p.edit().putBoolean("needsCloudPassword", SyncPlan.needsPassword(others, seen, skipped)).apply()
-        if (changedHere) {
-            val removed = store.applyTombstones()
-            if (removed > 0) p.edit().putInt("removedByOthers", p.getInt("removedByOthers", 0) + removed).apply()
-            store.touched() // своя копия должна содержать слитое (если другое устройство пропадёт)
+                } finally { Media.wipeFile(tmp) }
+                // слитое ждёт применения удалений — отметка вместе с seen: обрыв сети дальше её не теряет
+                p.edit().putString("seen", SyncPlan.seenJson(seen)).putString("skipped", SyncPlan.skippedJson(skipped))
+                    .apply { if (merged) putBoolean("tombPending", true) }.apply()
+            }
+        } finally {
+            // удаления с других телефонов — сразу после слияния, даже если дальше синхронизация оборвалась
+            runCatching { applyPendingTombstones() }
+            val conflicts = SyncPlan.passwordConflicts(others, seen, skipped).map { it.name }
+            p.edit().putString("pwConflicts", org.json.JSONArray(conflicts).toString()).apply()
         }
 
         // 2. Своя копия: выгрузить, если данные новее выгруженного. Номер поколения запоминается ДО снятия копии:
@@ -320,6 +362,15 @@ class KeeperSync(
         runCatching { client.quota() }.getOrNull()?.let { (u, t) -> p.edit().putLong("used", u).putLong("total", t).apply() }
     }
 
+    /** Применить удаления, пришедшие со слитыми копиями (отметка tombPending), и выгрузить своё заново. */
+    private suspend fun applyPendingTombstones() {
+        if (!p.getBoolean("tombPending", false) || !vault.isOpen()) return
+        val removed = store.applyTombstones()
+        if (removed > 0) p.edit().putInt("removedByOthers", p.getInt("removedByOthers", 0) + removed).apply()
+        store.touched() // своя копия должна содержать слитое (если другое устройство пропадёт)
+        p.edit().putBoolean("tombPending", false).apply()
+    }
+
     /** Записка об устройстве (имя, время, число документов); чужие записки скачиваются, только если изменились. */
     private suspend fun publishDevice(client: MegaClient, folder: MegaClient.Folder) {
         val name = "$DEV_PREFIX$deviceId.json"
@@ -336,14 +387,11 @@ class KeeperSync(
         p.edit().putString("devCache", fresh.toString()).putString("devices", org.json.JSONArray(list).toString()).apply()
     }
 
-    /** Устройства, чьи копии не открылись текущим паролем (по имени файла копии). */
+    /** Копии, которые не открылись текущим паролем, но пароль из-за них не просим (давние, здесь не открывались). */
     fun skippedDevices(): List<String> {
-        val skipped = SyncPlan.parseSkipped(p.getString("skipped", null))
+        val conflicts = conflictNames().toSet()
         val devs = state.value.devices
-        return skipped.keys.map { n ->
-            val id = n.removePrefix(COPY2_PREFIX).removePrefix(COPY_PREFIX).removeSuffix(COPY2_EXT).removeSuffix(COPY_EXT)
-            devs.firstOrNull { it.id == id }?.name ?: n
-        }.toList()
+        return SyncPlan.parseSkipped(p.getString("skipped", null)).keys.filter { it !in conflicts }.map { copyLabel(it, devs) }.distinct()
     }
 
     private fun parseDevices(s: String?): List<Device> = runCatching {
