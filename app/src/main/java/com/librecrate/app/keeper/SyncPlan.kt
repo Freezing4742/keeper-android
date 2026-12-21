@@ -59,6 +59,12 @@ object SyncPlan {
     fun needsPassword(others: List<Copy>, seen: Map<String, String>, skipped: Map<String, Skip>): Boolean =
         passwordConflicts(others, seen, skipped).isNotEmpty()
 
+    /**
+     * Результаты синхронизации, начатой при номере пароля [epochAtStart], ещё можно записывать (отметку «выгружено»,
+     * пометки о пропусках): пароль с тех пор не меняли. Иначе своя копия ушла под старым паролем — выгрузить снова.
+     */
+    fun stillValid(epochAtStart: Long, epochNow: Long): Boolean = epochAtStart == epochNow
+
     /** Порядок проб нового пароля: сначала пропущенные копии, потом остальные — свежие первыми. */
     fun adoptOrder(others: List<Copy>, skipped: Map<String, Skip>): List<Copy> =
         others.sortedWith(compareBy<Copy>({ skipped[it.name]?.handle != it.handle }, { -it.mtime }))

@@ -154,16 +154,18 @@ class KeeperSync(
 
     /**
      * Пароль хранителя сменили на этом телефоне — запомнить новый для синхронизации и выгрузить копию под ним.
-     * Под тем же замком, что синхронизация: идущая синхронизация (со старым паролем) не перезапишет отметки после.
+     * Сразу, без ожидания идущей синхронизации (приложение могут закрыть в любой момент): новый пароль — в sync.sec,
+     * отметки — на диск (commit). Номер пароля pwEpoch растёт: синхронизация, начатая со старым паролем, видит это
+     * и не ставит отметку «выгружено» и пометки о пропусках (SyncPlan.stillValid) — следующая выгрузит под новым.
      */
-    suspend fun updateVaultPassword(newPassword: String) = mutex.withLock { withContext(Dispatchers.IO) { updateVaultPasswordLocked(newPassword) } }
-
-    private fun updateVaultPasswordLocked(newPassword: String) {
+    @Synchronized
+    fun updateVaultPassword(newPassword: String) {
         // MEGA отключена — секретов нет, но отметки ставим: при подключении копия уйдёт под новым паролем
         secrets()?.let { saveSecrets(it.copy(vaultPw = newPassword)) }
         // своя копия уходит заново под новым паролем; своя копия прежней версии (под старым паролем) — в корзину MEGA;
         // пропущенные из-за пароля чужие копии — попробовать снова
-        p.edit().putLong("syncedGen", -1).putBoolean("trashLegacyMine", true).remove("skipped").remove("pwConflicts").apply()
+        p.edit().putLong("pwEpoch", p.getLong("pwEpoch", 0) + 1).putLong("syncedGen", -1).putBoolean("trashLegacyMine", true)
+            .remove("skipped").remove("pwConflicts").commit()
         _state.value = loadState()
     }
 
@@ -203,7 +205,7 @@ class KeeperSync(
             // слитая копия — в seen; удаления с того телефона применяются сразу
             p.edit().putString("seen", SyncPlan.seenJson(SyncPlan.parseSeen(p.getString("seen", null)).also { it[got.name] = got.handle }))
                 .putBoolean("tombPending", true).apply()
-            updateVaultPasswordLocked(newPassword)
+            updateVaultPassword(newPassword)
             applyPendingTombstones()
             null
         } catch (e: MegaException) { e.message ?: tr("Ошибка MEGA") }
@@ -271,6 +273,8 @@ class KeeperSync(
             err = e.message ?: tr("Ошибка MEGA")
         } catch (e: SyncProblem) {
             err = e.message
+        } catch (e: PasswordChanged) {
+            // пароль сменили во время синхронизации — не ошибка: следующая синхронизация пойдёт под новым
         } catch (e: OutOfMemoryError) {
             err = tr("Не хватило памяти для копии — освободите память телефона")
         } catch (e: Throwable) { // не только Exception: NoClassDefFoundError/UnsatisfiedLinkError/StackOverflowError из ядра не должны ронять экран
@@ -284,6 +288,7 @@ class KeeperSync(
     }
 
     private class SyncProblem(msg: String) : Exception(msg)
+    private class PasswordChanged : Exception()
 
     /** Копии всех версий: общая vault.lcv (самые ранние), vault-<id>.lcv (до 1.3), vault2-<id>.lcv2 (1.3+). */
     private fun copies(f: MegaClient.Folder) = f.children.filter {
@@ -292,6 +297,9 @@ class KeeperSync(
     }
 
     private suspend fun doSync() {
+        // номер пароля — до чтения пароля: смена после этого места будет замечена
+        val epoch0 = p.getLong("pwEpoch", 0)
+        fun valid() = SyncPlan.stillValid(epoch0, p.getLong("pwEpoch", 0))
         val sec = secrets() ?: throw SyncProblem(tr("Нет данных входа в MEGA — подключите заново"))
         val client = client(sec) ?: throw SyncProblem(tr("MEGA не подключена"))
         val folder = client.openFolder(FOLDER)
@@ -322,6 +330,8 @@ class KeeperSync(
                         is VaultRepository.MergeOutcome.Failed -> throw SyncProblem(trf("Не удалось слить копию устройства ({0})", r.reason))
                     }
                 } finally { Media.wipeFile(tmp) }
+                // пароль сменили посреди цикла — пометки о пропусках (по старому паролю) не пишем, слитое сольётся снова
+                if (!valid()) throw PasswordChanged()
                 // слитое ждёт применения удалений — отметка вместе с seen: обрыв сети дальше её не теряет
                 p.edit().putString("seen", SyncPlan.seenJson(seen)).putString("skipped", SyncPlan.skippedJson(skipped))
                     .apply { if (merged) putBoolean("tombPending", true) }.apply()
@@ -329,8 +339,10 @@ class KeeperSync(
         } finally {
             // удаления с других телефонов — сразу после слияния, даже если дальше синхронизация оборвалась
             runCatching { applyPendingTombstones() }
-            val conflicts = SyncPlan.passwordConflicts(others, seen, skipped).map { it.name }
-            p.edit().putString("pwConflicts", org.json.JSONArray(conflicts).toString()).apply()
+            if (valid()) {
+                val conflicts = SyncPlan.passwordConflicts(others, seen, skipped).map { it.name }
+                p.edit().putString("pwConflicts", org.json.JSONArray(conflicts).toString()).apply()
+            }
         }
 
         // 2. Своя копия: выгрузить, если данные новее выгруженного. Номер поколения запоминается ДО снятия копии:
@@ -345,8 +357,14 @@ class KeeperSync(
                     vault.exportBackupFile(tmp, sec.vaultPw) ?: throw SyncProblem(tr("Не удалось подготовить копию"))
                     g
                 }
+                if (!valid()) throw PasswordChanged() // копия снята под старым паролем — не выгружаем
                 client.uploadFile(folder, myName, tmp, mine)
-                p.edit().putLong("syncedGen", gen).putLong("vaultBytes", tmp.length()).apply()
+                // пароль сменили, пока шла выгрузка: ушла копия под старым — отметку «выгружено» не ставим,
+                // следующая синхронизация выгрузит под новым (проверка и запись — под тем же замком, что смена)
+                synchronized(this) {
+                    if (!valid()) throw PasswordChanged()
+                    p.edit().putLong("syncedGen", gen).putLong("vaultBytes", tmp.length()).commit()
+                }
             } finally { Media.wipeFile(tmp) }
         }
         // старая общая копия прежней версии больше не нужна, когда своя уже лежит

@@ -115,4 +115,26 @@ class SyncPlanTest {
         assertFalse(a.needsPassword)
         assertEquals(setOf("vault-X.lcv"), SyncPlan.parseSkipped(a.skipped).keys)
     }
+
+    @Test fun passwordChangedDuringUpload_nextCopyUnderNewPassword() {
+        // как prefs KeeperSync: номер пароля, отметка «выгружено», пароль в sync.sec; облако — под каким паролем копия
+        var epoch = 0L; var syncedGen = -1L; var syncPw = "old"; var cloudPw = ""; val gen = 7L
+        fun changePassword(p: String) { syncPw = p; epoch++; syncedGen = -1 } // как updateVaultPassword — сразу
+        fun sync(beforeUpload: () -> Unit = {}) {
+            val e0 = epoch; val pw = syncPw
+            if (syncedGen == gen) return                    // не грязно — не выгружаем
+            beforeUpload()                                  // пароль меняют, пока копия снята и выгружается
+            cloudPw = pw                                    // выгрузка копии, снятой под паролем начала
+            if (SyncPlan.stillValid(e0, epoch)) syncedGen = gen
+        }
+        sync { changePassword("new") }
+        assertEquals("ушла копия под старым паролем", "old", cloudPw)
+        assertEquals("отметка «выгружено» не поставлена", -1L, syncedGen)
+        // приложение закрыли и открыли: следующая синхронизация выгружает под новым
+        sync()
+        assertEquals("new", cloudPw)
+        assertEquals(gen, syncedGen)
+        sync()
+        assertEquals("больше не выгружает", "new", cloudPw)
+    }
 }
