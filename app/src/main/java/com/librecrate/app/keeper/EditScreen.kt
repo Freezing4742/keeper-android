@@ -95,6 +95,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     // по умолчанию — напоминание категории (из «Полей категории» или её описания)
     val effRemind = if (remind < 0) catRemind(def, cfg) else remind
     var addField by remember { mutableStateOf(false) }
+    var savedId by remember { mutableStateOf<String?>(null) }
     var showPages by remember { mutableStateOf(!def.records || card?.pages?.isNotEmpty() == true || startWith == "camera") }
     val vac = remember { mutableStateListOf<Vaccination>().apply {
         addAll(parseVaccinations(fields.value["vac"]))
@@ -133,7 +134,9 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     // при блокировке с несохранёнными изменениями — зашифрованный черновик (пока ключ ещё в памяти)
     val saveDraft = remember { mutableStateOf<() -> Unit>({}) }
     saveDraft.value = {
-        if (dirty && !busy) Draft.save(app, Draft.Data(card?.id, catId, fields.value, remind, labels.value, removed.toList(),
+        // прививки — в поля черновика (форма восстановит их из "vac")
+        val draftFields = if (def.layout == "pet") fields.value + ("vac" to vaccinationsJson(vac)) else fields.value
+        if (dirty && !busy) Draft.save(app, Draft.Data(card?.id, catId, draftFields, remind, labels.value, removed.toList(),
             pending.mapNotNull { p -> runCatching { Draft.PageData(p.mime, p.label, p.file.readBytes()) }.getOrNull() }))
     }
     DisposableEffect(Unit) {
@@ -152,11 +155,11 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         app.externalActivityOpen = false
-        if (uri != null) scope.launch { cropping = Media.loadOriented(ctx, uri) ?: run { Toast.makeText(ctx, tr("Не удалось открыть фото"), Toast.LENGTH_SHORT).show(); null } }
+        if (uri != null) scope.safeLaunch { cropping = Media.loadOriented(ctx, uri) ?: run { Toast.makeText(ctx, tr("Не удалось открыть фото"), Toast.LENGTH_SHORT).show(); null } }
     }
     val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         app.externalActivityOpen = false
-        if (uri != null) scope.launch {
+        if (uri != null) scope.safeLaunch {
             val f = Media.copyToTemp(ctx, uri, ".pdf")
             if (f == null) { Toast.makeText(ctx, tr("Не удалось прочитать PDF"), Toast.LENGTH_SHORT).show(); return@launch }
             // PDF с паролем или повреждённый: превью не будет, но файл можно сохранить
@@ -209,8 +212,12 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
         app.appScope.launch {
             try {
                 val st = app.keeperStore
-                val id = if (card == null) st.createCard(cid, out.filterValues { it.isNotBlank() }, effRemind) else {
-                    card.pages.filter { it.doc.id in removedNow }.forEach { st.deletePage(card, it) }
+                // повтор после сбоя: документ уже создан — дописываем его, а не создаём второй
+                val retry = if (card == null) savedId?.let { sid -> st.current().cards.firstOrNull { it.id == sid } } else null
+                val id = if (card == null && retry == null) st.createCard(cid, out.filterValues { it.isNotBlank() }, effRemind)?.also { savedId = it }
+                else if (retry != null) { st.updateCard(retry, cid, out, effRemind, labels = retry.pages.associate { it.doc.id to it.label }); retry.id }
+                else {
+                    card!!.pages.filter { it.doc.id in removedNow }.forEach { st.deletePage(card, it) }
                     val fresh = st.current().cards.firstOrNull { it.id == card.id }
                     if (fresh == null) null else {
                         st.updateCard(fresh, cid, changed, effRemind, labels = fresh.pages.associate { it.doc.id to (newLabels[it.doc.id] ?: it.label) })
@@ -228,6 +235,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                         KeeperStore.AddResult.Failed -> fail++
                     }
                     Media.wipeFile(p.file)
+                    pending.remove(p) // сохранённая страница при повторе не добавится второй раз
                 }
                 pending.clear()
                 Thumbs.clear()
@@ -235,6 +243,13 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                 if (dup > 0) Toast.makeText(ctx, tr("Такой файл уже есть в другом документе — пропущен"), Toast.LENGTH_LONG).show()
                 if (fail > 0) Toast.makeText(ctx, trf("Не удалось добавить страниц: {0}", fail), Toast.LENGTH_LONG).show()
                 if (nav.top is Route.Edit) { if (card == null) nav.replace(Route.CardView(id)) else nav.back() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // сбой (в том числе нехватка памяти): форма и несохранённые страницы остаются — можно повторить
+                com.librecrate.app.util.ErrorLogger.logException(ctx, "EditScreen", "save failed", e)
+                busy = false
+                Toast.makeText(ctx, tr("Не удалось сохранить — попробуйте ещё раз"), Toast.LENGTH_LONG).show()
             } finally { app.release() }
         }
     }
@@ -362,7 +377,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
         cropping?.let { b ->
             CropEditor(b, onCancel = { cropping = null }) { result ->
                 cropping = null
-                scope.launch {
+                scope.safeLaunch {
                     val f = Media.toTempJpeg(ctx, result)
                     pending.add(Pending(f, "image/jpeg", defaultLabel(), Bitmap.createScaledBitmap(result, 240, (240f * result.height / result.width).toInt().coerceAtLeast(1), true)))
                 }
@@ -396,7 +411,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
         addField = false
         val cf = CustomField(CustomField.newId(), name, kind)
         val cid = catId
-        if (whole && cid != null) scope.launch { app.keeperStore.saveCatConfig(cid, mapOf(cf.descKey to cf.descriptor())) }
+        if (whole && cid != null) scope.safeLaunch { app.keeperStore.saveCatConfig(cid, mapOf(cf.descKey to cf.descriptor())) }
         else fields.value = fields.value + ("~" + cf.descKey to cf.descriptor()) + (cf.valueKey to "")
     }
     if (confirmLeave) ConfirmDialog(tr("Выйти без сохранения?"), tr("Изменения и новые страницы не сохранятся."), tr("Выйти"), { confirmLeave = false }) { confirmLeave = false; Draft.discard(ctx); nav.back() }
@@ -504,14 +519,14 @@ private fun VaccinationEditor(list: androidx.compose.runtime.snapshots.SnapshotS
         list.forEachIndexed { i, v -> androidx.compose.runtime.key(i, list.size) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KField(tr("Название"), v.name, { list[i] = list[i].copy(name = it) }, Modifier.weight(1f))
-                    Box(Modifier.size(44.dp).clickable(onClickLabel = tr("Удалить")) { list.removeAt(i) }, contentAlignment = Alignment.Center) {
+                    KField(tr("Название"), v.name, { if (i < list.size) list[i] = list[i].copy(name = it) }, Modifier.weight(1f))
+                    Box(Modifier.size(44.dp).clickable(onClickLabel = tr("Удалить")) { if (i < list.size) list.removeAt(i) }, contentAlignment = Alignment.Center) {
                         Icon(Ic.trash, tr("Удалить"), tint = Red, modifier = Modifier.size(18.dp))
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KField(tr("Сделана"), v.done, { list[i] = list[i].copy(done = it) }, Modifier.weight(1f), keyboard = KeyboardType.Number, mask = ::dateMask, placeholder = tr("дд.мм.гггг"))
-                    KField(tr("Следующая"), v.next, { list[i] = list[i].copy(next = it) }, Modifier.weight(1f), keyboard = KeyboardType.Number, mask = ::dateMask, placeholder = tr("дд.мм.гггг"))
+                    KField(tr("Сделана"), v.done, { if (i < list.size) list[i] = list[i].copy(done = it) }, Modifier.weight(1f), keyboard = KeyboardType.Number, mask = ::dateMask, placeholder = tr("дд.мм.гггг"))
+                    KField(tr("Следующая"), v.next, { if (i < list.size) list[i] = list[i].copy(next = it) }, Modifier.weight(1f), keyboard = KeyboardType.Number, mask = ::dateMask, placeholder = tr("дд.мм.гггг"))
                 }
             }
             if (i < list.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(Line.copy(alpha = .6f)))

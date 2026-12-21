@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 
 class VaultRepository(private val context: Context) {
-    private var handle: DbHandle? = null
+    @Volatile private var handle: DbHandle? = null
     private val version = AtomicLong(0)
     private val _documents = MutableStateFlow<List<Document>>(emptyList())
     val documents: Flow<List<Document>> = _documents.asStateFlow()
@@ -46,9 +46,17 @@ class VaultRepository(private val context: Context) {
         close()
         open(masterKey)
     }
+    /**
+     * Закрыть ядро. Само закрытие (затирание ключа, закрытие базы) — на потоке ядра, после уже начатой операции:
+     * ядро никогда не работает из двух потоков сразу. Новые вызовы ручку уже не видят.
+     */
     fun close() {
-        handle?.close()
+        val h = handle
         handle = null
+        if (h != null) {
+            if (VaultDispatcher.onVaultThread()) h.close()
+            else VaultDispatcher.executor.execute { runCatching { h.close() } }
+        }
         // keeper: расшифрованные списки (номера, ФИО в описаниях) не остаются в памяти после блокировки
         _documents.value = emptyList(); _collections.value = emptyList(); _tags.value = emptyList()
     }
@@ -267,6 +275,23 @@ class VaultRepository(private val context: Context) {
             result
         } catch (e: Exception) {
             ErrorLogger.logException(context, TAG, "importDocument failed", e); null
+        }
+    }
+    /** keeper: импорт файла по пути — читает ядро (файл не проходит через кучу приложения). */
+    suspend fun importDocumentFromFile(
+        id: String, title: String, path: String,
+        mimeType: String, author: String, description: String,
+        textContent: String?,
+    ): String? = withContext(VaultDispatcher.dispatcher) {
+        try {
+            val result = handle?.importDocumentFromFile(
+                context.filesDir.absolutePath, id, title, path,
+                mimeType, author, description, textContent,
+            )
+            refreshAll()
+            result
+        } catch (e: Exception) {
+            ErrorLogger.logException(context, TAG, "importDocumentFromFile failed", e); null
         }
     }
     suspend fun exportDocumentFile(id: String): ByteArray? = withContext(VaultDispatcher.dispatcher) {

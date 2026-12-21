@@ -47,11 +47,11 @@ class DocumentImporter(
         }
         try {
             val fileName = getFileName(uri) ?: "unknown"
-            val fileData = tempFile.readBytes()
             val content = processDocument(tempFile, mimeType)
             val docId = UUID.randomUUID().toString()
-            val resultId = vaultRepository.importDocument(
-                id = docId, title = fileName, fileData = fileData,
+            // keeper: файл читает ядро по пути — в куче приложения он целиком не лежит (большой PDF не роняет приложение)
+            val resultId = vaultRepository.importDocumentFromFile(
+                id = docId, title = fileName, path = tempFile.absolutePath,
                 mimeType = mimeType, author = "",
                 description = "", textContent = content.textContent,
             )
@@ -66,7 +66,7 @@ class DocumentImporter(
             val doc = vaultRepository.getDocument(actualId)
             if (doc == null) { ErrorLogger.logWarning(context, TAG, "importDocument: getDocument returned null for $actualId"); return@withContext null }
             if (isDuplicate) ImportResult.Duplicate(doc) else ImportResult.Success(doc)
-        } catch (e: Exception) {
+        } catch (e: Throwable) { // и OutOfMemoryError: страница не сохранится, но приложение не падает
             ErrorLogger.logException(context, TAG, "Failed to import document", e); null
 
         } finally {
@@ -111,7 +111,7 @@ class DocumentImporter(
             when {
                 // keeper: миниатюра PDF — системным PdfRenderer (не mupdf в ядре), текст не извлекаем (поиск — по полям)
                 mimeType == "application/pdf" -> {
-                    val page = com.librecrate.app.keeper.Media.renderPdf(context, file.readBytes(), THUMB_SIDE, 1).firstOrNull()
+                    val page = com.librecrate.app.keeper.Media.renderPdfFile(file, THUMB_SIDE, 1).firstOrNull()
                     DocumentContent(null, page?.let { thumbJpeg(it) })
                 }
                 mimeType == "application/epub+zip" -> {
@@ -120,8 +120,7 @@ class DocumentImporter(
                 }
                 // keeper: миниатюра фото — средствами Android (ядро картинки при сохранении не декодирует)
                 mimeType.startsWith("image/") -> {
-                    val bytes = file.readBytes()
-                    DocumentContent(null, com.librecrate.app.keeper.Media.decode(bytes, THUMB_SIDE * 2)?.let { thumbJpeg(it) })
+                    DocumentContent(null, com.librecrate.app.keeper.Media.decodeFile(file, THUMB_SIDE * 2)?.let { thumbJpeg(it) })
                 }
                 mimeType == "application/vnd.comicbook+zip" -> {
                     val result = ComicProcessor().process(file, mimeType)
@@ -133,7 +132,7 @@ class DocumentImporter(
                 }
                 else -> DocumentContent(null, null)
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             ErrorLogger.logWarning(context, TAG, "Failed to process document", e)
             DocumentContent(null, null)
         }

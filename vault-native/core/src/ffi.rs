@@ -385,6 +385,46 @@ impl DbHandle {
         )?)
     }
 
+    /// keeper: импорт файла по пути — содержимое читается здесь, в памяти ядра, а не в куче JVM
+    /// (большой PDF или фото не вызывает OutOfMemoryError в приложении). Буфер затирается после записи.
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_document_from_file(
+        &self,
+        base_dir: String,
+        id: String,
+        title: String,
+        path: String,
+        mime_type: String,
+        author: String,
+        description: String,
+        text_content: Option<String>,
+    ) -> Result<String, crate::error::Error> {
+        let data = zeroize::Zeroizing::new(
+            std::fs::read(&path).map_err(|e| crate::error::Error::Io(e.to_string()))?,
+        );
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| crate::error::Error::Database(e.to_string()))?;
+        let conn = state
+            .conn
+            .as_ref()
+            .ok_or_else(|| crate::error::Error::Database("vault is locked".into()))?;
+        let base = std::path::Path::new(&base_dir);
+        Ok(crate::db::storage::import_document(
+            conn,
+            base,
+            &id,
+            &title,
+            &data,
+            &mime_type,
+            &author,
+            &description,
+            text_content.as_deref(),
+            state.encryption_key.as_ref().map(|k| k.as_slice()),
+        )?)
+    }
+
     pub fn export_document_file(
         &self,
         base_dir: String,
@@ -1188,6 +1228,25 @@ pub fn branch_b_fresh_install(
 mod keeper_concurrency_tests {
     use super::DbHandle;
     use std::sync::Arc;
+
+    /// keeper: импорт по пути файла даёт тот же документ, что и импорт байтов; несуществующий файл — ошибка, не паника.
+    #[test]
+    fn import_from_file_roundtrip() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db = tmp.path().join("databases/librecrate.db");
+        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+        let h = DbHandle::create_encrypted(db.to_string_lossy().into(), (0..32).collect()).unwrap();
+        let base: String = tmp.path().to_string_lossy().into();
+        let data: Vec<u8> = (0..300_000u32).map(|k| (k % 251) as u8).collect();
+        let f = tmp.path().join("page.bin");
+        std::fs::write(&f, &data).unwrap();
+        let id = h.import_document_from_file(base.clone(), "f1".into(), "p".into(), f.to_string_lossy().into(),
+            "application/pdf".into(), "".into(), "".into(), None).unwrap();
+        assert_eq!(id, "f1");
+        assert_eq!(h.export_document_file(base.clone(), id).unwrap().unwrap(), data);
+        assert!(h.import_document_from_file(base, "f2".into(), "p".into(), "/нет/такого".into(),
+            "image/jpeg".into(), "".into(), "".into(), None).is_err());
+    }
 
     /// keeper (SIGSEGV при сохранении страниц): одновременные сохранения страниц, миниатюры и чтение списка
     /// из нескольких потоков на одном DbHandle — без порчи данных (каждая страница читается обратно целиком).

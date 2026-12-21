@@ -88,7 +88,7 @@ fun CatalogScreen(nav: Navigator) {
                             if (i > 0) PanelDivider()
                             CatalogRow(d, catalogPreview(d)) {
                                 if (d.id in visible && d.id in live) DoneMark()
-                                else SmallButton(tr("Добавить"), Ic.plus, primary = true) { scope.launch { app.keeperStore.showCategory(d.id) } }
+                                else SmallButton(tr("Добавить"), Ic.plus, primary = true) { scope.safeLaunch { app.keeperStore.showCategory(d.id) } }
                             }
                         }
                     }
@@ -101,7 +101,7 @@ fun CatalogScreen(nav: Navigator) {
                     shownHidden.forEachIndexed { i, (d, c) ->
                         if (i > 0) PanelDivider()
                         CatalogRow(d, countText(s.cards.count { it.categoryId == c.id }, d)) {
-                            SmallButton(tr("Показать"), Ic.eye, primary = false) { scope.launch { app.keeperStore.showCategory(c.id) } }
+                            SmallButton(tr("Показать"), Ic.eye, primary = false) { scope.safeLaunch { app.keeperStore.showCategory(c.id) } }
                         }
                     }
                 }
@@ -118,7 +118,7 @@ fun CatalogScreen(nav: Navigator) {
     }
     if (custom) NameDialog(tr("Своя категория"), "", tr("Создать"), { custom = false }) { name ->
         custom = false
-        scope.launch { val id = app.keeperStore.addCategory(name); nav.replace(Route.Category(id)) }
+        scope.safeLaunch { val id = app.keeperStore.addCategory(name); nav.replace(Route.Category(id)) }
     }
 }
 
@@ -280,7 +280,7 @@ fun FieldsScreen(nav: Navigator, catId: String) {
         hidden.forEach { m["b.$it"] = "hide" }
         m["order"] = JSONArray(rows.map { if (it.custom) it.key.removePrefix("s.") else it.key }).toString()
         m["remind"] = remind.toString()
-        scope.launch { app.keeperStore.saveCatConfig(catId, m); nav.back() }
+        scope.safeLaunch { app.keeperStore.saveCatConfig(catId, m); nav.back() }
     }
 
     Screen {

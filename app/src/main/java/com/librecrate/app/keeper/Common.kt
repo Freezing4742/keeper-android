@@ -1,6 +1,7 @@
 package com.librecrate.app.keeper
 
 import android.graphics.Bitmap
+import kotlinx.coroutines.launch
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -180,4 +181,17 @@ fun FitText(text: String, style: androidx.compose.ui.text.TextStyle, modifier: M
             if ((midWord || r.hasVisualOverflow) && size.value > minSize) size = (size.value - 1).sp else ready = true
         },
     )
+}
+
+
+/**
+ * Действие экрана с записью в хранилище: ошибка (в том числе нехватка памяти) не роняет приложение —
+ * в журнал и короткое сообщение «Не удалось сохранить».
+ */
+fun kotlinx.coroutines.CoroutineScope.safeLaunch(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = launch {
+    try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
+        val app = com.librecrate.app.LibreCrateApplication.instance
+        com.librecrate.app.util.ErrorLogger.logException(app, "keeper", "action failed", e)
+        android.widget.Toast.makeText(app, tr("Не удалось сохранить"), android.widget.Toast.LENGTH_LONG).show()
+    }
 }

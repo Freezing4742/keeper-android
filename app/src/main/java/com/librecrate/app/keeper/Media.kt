@@ -138,6 +138,34 @@ object Media {
     }
 
     /** Отрисовать все страницы PDF в картинки. Временный файл стирается сразу после отрисовки. */
+    /** Первая страница(ы) PDF прямо из файла — без чтения его целиком в память. */
+    suspend fun renderPdfFile(file: File, targetWidth: Int, maxPages: Int = 1): List<Bitmap> = withContext(Dispatchers.IO) {
+        runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                PdfRenderer(fd).use { r ->
+                    (0 until minOf(r.pageCount, maxPages)).map { i ->
+                        r.openPage(i).use { p ->
+                            val h = (targetWidth.toFloat() * p.height / p.width).toInt().coerceAtLeast(1)
+                            Bitmap.createBitmap(targetWidth, h, Bitmap.Config.ARGB_8888).also { bmp ->
+                                bmp.eraseColor(AColor.WHITE)
+                                p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            }
+                        }
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** Картинка из файла, уменьшенная при чтении (sample) — без чтения файла целиком в память. */
+    fun decodeFile(file: File, maxSide: Int): Bitmap? = runCatching {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, o)
+        var s = 1
+        while (maxOf(o.outWidth, o.outHeight) / s > maxSide) s *= 2
+        BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = s })
+    }.getOrNull()
+
     suspend fun renderPdf(ctx: Context, bytes: ByteArray, targetWidth: Int = 2000, maxPages: Int = 60): List<Bitmap> = withContext(Dispatchers.IO) {
         var f: File? = null
         try {

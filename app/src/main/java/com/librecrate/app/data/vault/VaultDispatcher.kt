@@ -13,7 +13,11 @@ import java.util.concurrent.Executors
  */
 object VaultDispatcher {
     private const val STACK = 32L * 1024 * 1024
-    val dispatcher: CoroutineDispatcher = Executors.newSingleThreadExecutor { r ->
-        Thread(null, r, "keeper-vault", STACK).apply { isDaemon = true }
-    }.asCoroutineDispatcher()
+    private const val NAME = "keeper-vault"
+    /** Исполнитель потока ядра (для вызовов не из корутин, например закрытия при блокировке). */
+    val executor: java.util.concurrent.ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(null, r, NAME, STACK).apply { isDaemon = true }
+    }
+    val dispatcher: CoroutineDispatcher = executor.asCoroutineDispatcher()
+    fun onVaultThread() = Thread.currentThread().name == NAME
 }

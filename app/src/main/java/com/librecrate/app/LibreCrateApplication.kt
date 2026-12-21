@@ -75,12 +75,20 @@ class LibreCrateApplication : Application() {
     private var backgroundAt = 0L
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     /** Задачи приложения, переживающие экран (сохранение карточки). */
-    val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+    val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main +
+        // ошибка в задаче приложения (сохранение, слияние) не роняет приложение: в журнал и короткое сообщение
+        kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+            com.librecrate.app.util.ErrorLogger.logException(this, "appScope", "task failed", e)
+            mainHandler.post { android.widget.Toast.makeText(this, com.librecrate.app.keeper.tr("Не удалось сохранить"), android.widget.Toast.LENGTH_LONG).show() }
+        })
 
     /** Секунды в фоне до блокировки: 0 — сразу. */
     fun lockDelaySec(): Int = getSharedPreferences("keeper", MODE_PRIVATE).getInt("lockDelay", 60)
 
     private fun isOpen() = vaultRepository.isOpen() || encryptionManager.getMasterKeyForSession() != null
+
+    /** «Заблокировать»: сразу, но если идёт сохранение — сразу после него (страницы не теряются). */
+    fun requestLock() = maybeLock()
 
     private fun maybeLock() {
         if (!isOpen()) return
