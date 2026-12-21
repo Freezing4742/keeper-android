@@ -35,15 +35,42 @@ class KeeperStore(
     /** Выполнить блок, пока никакая операция «Хранителя» не идёт (снятие копии, слияние). */
     suspend fun <T> exclusive(block: suspend () -> T): T = lock.withLock { block() }
 
-    data class Snapshot(val categories: List<Pair<CategoryDef, Collection>>, val cards: List<Card>)
+    /**
+     * categories — показываемые на главной; all — все живые категории (и скрытые: их документы открываются из поиска,
+     * а сами категории возвращаются из каталога); state — состояние постоянных категорий ("hidden"/"removed"/"shown");
+     * config — свои поля, порядок и напоминание категорий.
+     */
+    data class Snapshot(
+        val categories: List<Pair<CategoryDef, Collection>>, val cards: List<Card>,
+        val all: List<Pair<CategoryDef, Collection>> = categories,
+        val state: Map<String, String> = emptyMap(),
+        val config: Map<String, CatConfig> = emptyMap(),
+    ) {
+        fun def(catId: String?): CategoryDef? = all.firstOrNull { it.second.id == catId }?.first
+        fun cfg(catId: String?): CatConfig? = config[catId]
+        fun isHidden(catId: String) = state[catId] == STATE_HIDDEN
+    }
 
     val snapshot: Flow<Snapshot> = combine(vault.collections, vault.documents) { cols, docs ->
         val tombs = docs.filter { it.mimeType == MIME_TOMB }.map { it.title }.toSet()
+        val revived = revivedCategories(docs)
         // имя категории — из служебного документа (сливается «последняя правка побеждает»), иначе из самой категории
         val names = docs.filter { it.mimeType == MIME_CATNAME }.associate { it.id.removePrefix(CATNAME_PREFIX) to it.title }
-        val cats = cols.filter { "col:${it.id}" !in tombs }.map { c -> names[c.id]?.takeIf { it.isNotBlank() }?.let { c.copy(name = it) } ?: c }
+        val state = docs.filter { it.mimeType == MIME_CATSTATE }.associate { it.id.removePrefix(CATSTATE_PREFIX) to it.title }
+        val config = buildCatConfigs(docs)
+        val all = cols.filter { "col:${it.id}" !in tombs || it.id in revived }.map { c -> names[c.id]?.takeIf { it.isNotBlank() }?.let { c.copy(name = it) } ?: c }
             .sortedWith(compareBy({ it.sortOrder }, { it.name })).map { categoryDef(it) to it }
-        Snapshot(cats, buildCards(docs.filter { it.id !in tombs }))
+        val visible = all.filter { state[it.second.id] != STATE_HIDDEN && state[it.second.id] != STATE_REMOVED }
+        Snapshot(visible, buildCards(docs.filter { it.id !in tombs }), all, state, config)
+    }
+
+    /** Постоянные категории, возвращённые из каталога после удаления надгробием (версии до 1.3 удаляли так). */
+    private fun revivedCategories(docs: List<Document>): Set<String> {
+        val tombAt = docs.filter { it.mimeType == MIME_TOMB && it.title.startsWith("col:") }
+            .groupBy { it.title.removePrefix("col:") }.mapValues { (_, l) -> l.maxOf { it.modifiedAt } }
+        return docs.filter { it.mimeType == MIME_CATSTATE && it.title == STATE_SHOWN }
+            .map { it.id.removePrefix(CATSTATE_PREFIX) to it.modifiedAt }
+            .filter { (id, at) -> isFixedCategory(id) && (tombAt[id] ?: Long.MAX_VALUE) < at }.map { it.first }.toSet()
     }
 
     private fun prefs() = context.getSharedPreferences("keeper", Context.MODE_PRIVATE)
@@ -75,16 +102,61 @@ class KeeperStore(
         vault.refresh(); touched()
     }
 
-    /** Удалить можно только пустую категорию. */
+    /** Удалить можно только пустую категорию. Постоянную (базовую или из каталога) — только убрать с главной. */
     suspend fun deleteCategory(c: Collection, cards: List<Card>): Boolean = lock.withLock {
         if (cards.any { it.categoryId == c.id }) return@withLock false
+        if (isFixedCategory(c.id)) { setStateLocked(c.id, STATE_REMOVED); vault.refresh(); touched(); return@withLock true }
         tombLocked("col:${c.id}")
         vault.deleteCollection(c.id).also { touched() }
     }
 
+    /** Скрыть категорию с документами (данные остаются; вернуть — в каталоге). */
+    suspend fun hideCategory(id: String) = lock.withLock { setStateLocked(id, STATE_HIDDEN); vault.refresh(); touched() }
+
+    /** Показать скрытую или добавить из каталога (категория с постоянным id создаётся, если её ещё нет). */
+    suspend fun showCategory(id: String) = lock.withLock {
+        val cols = vault.listCollections()
+        val docs = vault.listDocuments()
+        val tombed = docs.any { it.mimeType == MIME_TOMB && it.title == "col:$id" }
+        if (cols.none { it.id == id }) {
+            val def = knownCategory(id) ?: return@withLock
+            vault.addCollection(Collection(id = id, name = def.name, icon = def.icon, sortOrder = (cols.maxOfOrNull { it.sortOrder } ?: 0) + 1))
+        }
+        // отметка «показана» нужна, только если категорию раньше скрывали/убирали или удаляли надгробием
+        if (tombed || docs.any { it.id == CATSTATE_PREFIX + id }) setStateLocked(id, STATE_SHOWN)
+        vault.refresh(); touched()
+    }
+
+    /**
+     * Изменить настройки полей категории (свои поля, скрытые, порядок, напоминание): [changes] накладываются на
+     * текущие (пустое значение — удаление), у изменённых — новая отметка времени (слияние по полям).
+     */
+    suspend fun saveCatConfig(catId: String, changes: Map<String, String>) = lock.withLock {
+        val id = CATFIELDS_PREFIX + catId
+        val doc = vault.getDocument(id) ?: vault.importDocument(id, catId, "keeper-catfields:$catId".toByteArray(), MIME_CATFIELDS, "", "", null)?.let { vault.getDocument(it) }
+            ?: return@withLock false
+        val cur = buildCards(listOf(doc.copy(mimeType = MIME_CARD))).firstOrNull()
+        val old = cur?.fields ?: emptyMap()
+        val values = (old + changes).filterValues { it.isNotBlank() }
+        val times = stampFields(old, values, cur?.fieldTimes ?: emptyMap())
+        save(doc, catId, cardJson(values, 0, emptyList(), emptyMap(), times), null).also { touched() }
+    }
+
+    private suspend fun setStateLocked(id: String, state: String) {
+        val did = CATSTATE_PREFIX + id
+        val doc = vault.getDocument(did) ?: vault.importDocument(did, state, "keeper-catstate:$id".toByteArray(), MIME_CATSTATE, "", "", null)?.let { vault.getDocument(it) }
+        doc?.let { save(it, state, "", null) }
+    }
+
+    private fun buildCatConfigs(docs: List<Document>): Map<String, CatConfig> =
+        docs.filter { it.mimeType == MIME_CATFIELDS }.mapNotNull { d ->
+            val f = buildCards(listOf(d.copy(mimeType = MIME_CARD))).firstOrNull()?.fields ?: return@mapNotNull null
+            d.id.removePrefix(CATFIELDS_PREFIX) to CatConfig.parse(f)
+        }.toMap()
+
     suspend fun createCard(categoryId: String, fields: Map<String, String>, remindDays: Int): String? = lock.withLock {
         val id = UUID.randomUUID().toString()
-        val title = titleOf(fields)
+        val title = titleOf(categoryId, fields) ?: tr("Документ")
         val times = stampFields(emptyMap(), fields, emptyMap())
         val json = cardJson(fields, remindDays, emptyList(), emptyMap(), times)
         val got = vault.importDocument(
@@ -109,7 +181,8 @@ class KeeperStore(
         val times = stampFields(cur.fields, fields, cur.fieldTimes)
         val ord = order ?: card.pages.map { it.doc.id }
         val lab = labels ?: card.pages.associate { it.doc.id to it.label }
-        val ok = save(fresh, titleOf(fields), cardJson(fields, remindDays, ord, lab, times), categoryId ?: fresh.collectionId)
+        val cat = categoryId ?: fresh.collectionId
+        val ok = save(fresh, titleOf(cat, fields) ?: tr("Документ"), cardJson(fields, remindDays, ord, lab, times), cat)
         // страницы переезжают вместе с карточкой в другую категорию
         if (categoryId != null && categoryId != fresh.collectionId) card.pages.forEach { p ->
             vault.getDocument(p.doc.id)?.let { save(it, it.title, it.description, categoryId, it.author) }
@@ -169,14 +242,15 @@ class KeeperStore(
         val ids = docs.associateBy { it.id }
         val tombs = docs.filter { it.mimeType == MIME_TOMB }.map { it.title }.toSet()
         val cols = vault.listCollections().map { it.id }.toSet()
+        val revived = revivedCategories(docs)
         tombs.forEach { t ->
-            if (t.startsWith("col:")) { val c = t.removePrefix("col:"); if (c in cols) vault.deleteCollection(c) }
+            if (t.startsWith("col:")) { val c = t.removePrefix("col:"); if (c in cols && c !in revived) vault.deleteCollection(c) }
             else ids[t]?.let { d -> if (d.mimeType == MIME_CARD) removedCards++; vault.deleteDocumentFull(t) }
         }
         // порядок после слияния: страницы удалённых карточек — удалить; карточки без существующей категории
         // (категорию удалили на другом устройстве, пока сюда добавляли документ) — в «Восстановленные», а не в никуда
         val left = vault.listDocuments()
-        val liveCols = vault.listCollections().map { it.id }.toSet() - tombs.filter { it.startsWith("col:") }.map { it.removePrefix("col:") }.toSet()
+        val liveCols = vault.listCollections().map { it.id }.toSet() - (tombs.filter { it.startsWith("col:") }.map { it.removePrefix("col:") }.toSet() - revived)
         val cardIds = left.filter { it.mimeType == MIME_CARD }.map { it.id }.toSet()
         left.filter { it.author.startsWith(PAGE_PREFIX) && it.author.removePrefix(PAGE_PREFIX) !in cardIds }.forEach { p ->
             tombLocked(p.id); vault.deleteDocumentFull(p.id)
@@ -209,10 +283,8 @@ class KeeperStore(
     private suspend fun save(d: Document, title: String, description: String, collectionId: String?, author: String = d.author) =
         vault.updateDocumentFull(d.id, title, author, description, collectionId, d.isFavorite, false, null, d.currentPage, d.readingPosition)
 
-    private fun titleOf(f: Map<String, String>) =
-        listOf("owner", "title", "model", "address", "number").firstNotNullOfOrNull { f[it]?.trim()?.takeIf { s -> s.isNotEmpty() } } ?: tr("Документ")
-
-    private fun searchText(f: Map<String, String>) = f.values.joinToString("\n")
+    /** Текст для поиска ядра: без секретов ("s.") и описаний своих полей ("~"). */
+    private fun searchText(f: Map<String, String>) = searchableValues(f).joinToString("\n")
 
     suspend fun current(): Snapshot = snapshot.first()
 }
