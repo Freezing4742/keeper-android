@@ -302,7 +302,7 @@ class KeeperSync(
         //    снова, пока не обновится или пароль здесь не сменят. Пароль просим, если такая копия раньше здесь открывалась
         //    или она новее всех слитых (SyncPlan.passwordConflicts); остальные пропущенные — строкой в разделе.
         //    Пометки сохраняются сразу: обрыв посреди цикла их не теряет.
-                val others = copies(folder).filter { !isMine(it.name) }.map { SyncPlan.Copy(it.name, it.handle, it.mtime) }
+        val others = copies(folder).filter { !isMine(it.name) }.map { SyncPlan.Copy(it.name, it.handle, it.mtime) }
         val skipped = SyncPlan.cleanSkipped(others, SyncPlan.parseSkipped(p.getString("skipped", null)))
         p.edit().putString("skipped", SyncPlan.skippedJson(skipped)).apply()
         try {
