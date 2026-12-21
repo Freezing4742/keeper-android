@@ -149,6 +149,34 @@ object Ic {
     val plus get() = path("plus", "M12 5v14M5 12h14", 2.4f)
     val check get() = path("check", "M5 12l5 5 9-10", 2.6f)
     val share get() = path("share", "M12 3v12M7 8l5-5 5 5M5 14v6h14v-6", 2.2f)
+    // 1.3
+    val minus get() = path("minus", "M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0M8.5 12h7", 2.4f)
+    val eyeOff get() = path("eyeoff", "M3 3l18 18M10.6 5.1A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2", 2.2f)
+    val qr get() = path("qr", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2M14 18h2v2M18 18h2v2h-2z", 2.2f)
+    val phone get() = path("phone", "M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2", 2.2f)
+    val ext get() = path("ext", "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5", 2.2f)
+    val clip get() = path("clip", "M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4L15 7", 2.4f)
+    val secret get() = path("tsecret", "M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3M12 14.5v2.5", 2.4f)
+    val tText get() = path("ttext", "M5 6h14M12 6v13M9 19h6", 2.4f)
+    val tDate get() = path("tdate", "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 14h3", 2.2f)
+    val tMulti get() = path("tmulti", "M4 6h16M4 10h16M4 14h16M4 18h10", 2.2f)
+    val drag get() = path("drag", "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01", 3f)
+}
+
+/** Маленький «?»: пояснение по нажатию (в интерфейсе — минимум текста). */
+@Composable
+fun HintMark(text: String) {
+    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    Box(Modifier.size(32.dp).clickable(onClickLabel = tr("Подсказка")) { open = true }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(20.dp).clip(RoundedCornerShape(99.dp)).background(Soft).border(1.dp, Line, RoundedCornerShape(99.dp)), contentAlignment = Alignment.Center) {
+            Text("?", style = txt(12, 800, Blue2))
+        }
+    }
+    if (open) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { open = false }, containerColor = Color.White,
+        text = { Text(text, style = txt(14, 600, Ink)) },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { open = false }) { Text(tr("Понятно"), style = txt(15, 800, Blue2)) } },
+    )
 }
 
 @Composable

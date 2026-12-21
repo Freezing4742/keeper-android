@@ -65,6 +65,22 @@ object Bio {
         )
     }
 
+    /**
+     * Подтвердить человека отпечатком (без ключа) — перед показом фразы восстановления. Если отпечатков в телефоне
+     * нет, onOk сразу (хранилище и так открыто паролем). onErr(null) — отмена.
+     */
+    fun confirm(act: FragmentActivity, title: String, onOk: () -> Unit, onErr: (String?) -> Unit) {
+        val weak = androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+        if (BiometricManager.from(act).canAuthenticate(weak) != BiometricManager.BIOMETRIC_SUCCESS) { onOk(); return }
+        BiometricPrompt(act, ContextCompat.getMainExecutor(act), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) = onOk()
+            override fun onAuthenticationError(code: Int, msg: CharSequence) {
+                onErr(if (code == BiometricPrompt.ERROR_USER_CANCELED || code == BiometricPrompt.ERROR_NEGATIVE_BUTTON || code == BiometricPrompt.ERROR_CANCELED) null else msg.toString())
+            }
+        }).authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(title).setSubtitle(tr("Приложите палец"))
+            .setNegativeButtonText(tr("Отмена")).setAllowedAuthenticators(weak).build())
+    }
+
     /** Включить: подтвердить отпечатком и сохранить мастер-ключ, зашифрованный ключом Keystore. */
     fun enable(act: FragmentActivity, masterKey: ByteArray, done: (String?) -> Unit) {
         val masterCopy = masterKey.copyOf()

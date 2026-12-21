@@ -3,6 +3,7 @@ package com.librecrate.app.keeper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(nav: Navigator) {
     val ctx = LocalContext.current
@@ -55,15 +57,17 @@ fun HomeScreen(nav: Navigator) {
     val snap by app.keeperStore.snapshot.collectAsState(initial = KeeperStore.Snapshot(emptyList(), emptyList()))
     val sync by app.keeperSync.state.collectAsState()
     var q by remember { mutableStateOf("") }
-    var addCat by remember { mutableStateOf(false) }
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var renameCat by remember { mutableStateOf<com.librecrate.app.data.model.Collection?>(null) }
     LaunchedEffect(Unit) { app.keeperStore.seedCategories() }
     LaunchedEffect(Unit) { app.appUpdate.onAppOpen() }
 
-    val catsById = snap.categories.associate { it.second.id to it.first }
+    val catsById = snap.all.associate { it.second.id to it.first }
     val expiring = snap.cards.filter { it.isExpiringSoon }.sortedBy { it.daysLeft() }
+    // поиск — по заголовку, обычным полям и подписям страниц; секреты (CVV, PIN, пароли, фразы) не ищутся
     val found = if (q.isBlank()) emptyList() else snap.cards.filter { c ->
         val n = q.trim().lowercase()
-        c.title.lowercase().contains(n) || c.fields.values.any { it.lowercase().contains(n) } || c.pages.any { it.label.lowercase().contains(n) }
+        c.title.lowercase().contains(n) || searchableValues(c.fields).any { it.lowercase().contains(n) } || c.pages.any { it.label.lowercase().contains(n) }
     }
 
     Screen {
@@ -141,7 +145,8 @@ fun HomeScreen(nav: Navigator) {
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(tr("Скоро истекают: ") + plural(expiring.size.toLong(), tr("документ"), tr("документа"), tr("документов")), style = txt(14, 800, Color(0xFF6E3A00)))
-                            Text(expiring.take(2).joinToString(" · ") { c -> "${catsById[c.categoryId]?.name?.substringBefore(' ') ?: c.title} — ${leftText(c.daysLeft()!!)}" },
+                            // название документа целиком (раньше — первое слово категории: «Медицина», «Банк»)
+                            Text(expiring.take(2).joinToString(" · ") { c -> "${c.title} — ${leftText(c.daysLeft()!!)}" },
                                 style = txt(12, 700, Color(0xFF7A4100)), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -149,31 +154,52 @@ fun HomeScreen(nav: Navigator) {
                 item(span = { GridItemSpan(2) }) {
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                         Text(tr("КАТЕГОРИИ"), style = txt(12, 800, Ink2), modifier = Modifier.weight(1f))
-                        Text(plural(snap.cards.size.toLong(), tr("документ"), tr("документа"), tr("документов")), style = txt(12, 700, Ink2))
+                        Text(plural(snap.cards.count { c -> snap.categories.any { it.second.id == c.categoryId } }.toLong(), tr("документ"), tr("документа"), tr("документов")), style = txt(12, 700, Ink2))
                     }
                 }
                 items(snap.categories, key = { it.second.id }) { (def, col) ->
                     val n = snap.cards.count { it.categoryId == col.id }
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 66.dp).shadow(8.dp, RoundedCornerShape(18.dp), spotColor = Blue2.copy(alpha = .3f))
-                            .clip(RoundedCornerShape(18.dp)).background(Color.White).clickable { nav.go(Route.Category(col.id)) }.padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(def.style.bg), contentAlignment = Alignment.Center) {
-                            Icon(Icons.of(def.icon), null, tint = def.style.fg, modifier = Modifier.size(22.dp))
+                    Box {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 66.dp).shadow(8.dp, RoundedCornerShape(18.dp), spotColor = Blue2.copy(alpha = .3f))
+                                .clip(RoundedCornerShape(18.dp)).background(Color.White)
+                                .then(if (menuFor == col.id) Modifier.border(2.dp, Blue, RoundedCornerShape(18.dp)) else Modifier)
+                                .combinedClickable(onLongClickLabel = tr("Настроить категорию"), onLongClick = { menuFor = col.id }) { nav.go(Route.Category(col.id)) }
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(def.style.bg), contentAlignment = Alignment.Center) {
+                                Icon(Icons.of(def.icon), null, tint = def.style.fg, modifier = Modifier.size(22.dp))
+                            }
+                            Column {
+                                FitText(def.name, txt(13, 800), maxLines = 2, minSize = 10)
+                                Text(countText(n, def), style = txt(12, 700, Ink2))
+                            }
                         }
-                        Column {
-                            FitText(def.name, txt(13, 800), maxLines = 2, minSize = 10)
-                            Text(docsCount(n, def.note), style = txt(12, 700, Ink2))
+                        // долгое нажатие: пустую — переименовать / убрать с главной; с документами — переименовать / скрыть
+                        androidx.compose.material3.DropdownMenu(menuFor == col.id, { menuFor = null }, Modifier.background(Color.White)) {
+                            androidx.compose.material3.DropdownMenuItem({ Text(tr("Переименовать"), style = txt(15, 700)) }, { menuFor = null; renameCat = col },
+                                leadingIcon = { Icon(Ic.edit, null, tint = Blue2, modifier = Modifier.size(18.dp)) })
+                            if (n == 0) androidx.compose.material3.DropdownMenuItem({ Text(tr("Убрать с главной"), style = txt(15, 700)) }, {
+                                menuFor = null; scope.launch { app.keeperStore.deleteCategory(col, snap.cards) }
+                            }, leadingIcon = { Icon(Ic.minus, null, tint = Blue2, modifier = Modifier.size(18.dp)) })
+                            else androidx.compose.material3.DropdownMenuItem({ Text(tr("Скрыть"), style = txt(15, 700)) }, {
+                                menuFor = null; scope.launch { app.keeperStore.hideCategory(col.id) }
+                                android.widget.Toast.makeText(ctx, tr("Документы остаются; вернуть категорию — в «+ Категория»"), android.widget.Toast.LENGTH_LONG).show()
+                            }, leadingIcon = { Icon(Ic.eyeOff, null, tint = Blue2, modifier = Modifier.size(18.dp)) },
+                                trailingIcon = { HintMark(tr("Документы останутся в хранилище и в поиске; вернуть категорию на главную — в каталоге «+ Категория», раздел «Скрытые».")) })
                         }
                     }
                 }
                 item {
-                    Box(
+                    Row(
                         Modifier.fillMaxWidth().height(66.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = .5f))
-                            .border(2.dp, Line2, RoundedCornerShape(18.dp)).clickable { addCat = true },
-                        contentAlignment = Alignment.Center,
-                    ) { Text(tr("+ Своя категория"), style = txt(13, 800, Blue2)) }
+                            .border(2.dp, Line2, RoundedCornerShape(18.dp)).clickable { nav.go(Route.Catalog) },
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Ic.plus, null, tint = Blue2, modifier = Modifier.size(16.dp))
+                        Text(" " + tr("Категория"), style = txt(13, 800, Blue2))
+                    }
                 }
             }
         }
@@ -182,8 +208,9 @@ fun HomeScreen(nav: Navigator) {
             SquareButton(Ic.lock, tr("Заблокировать"), { app.lockSession() }, size = 60.dp)
         }
     }
-    if (addCat) NameDialog(tr("Новая категория"), "", tr("Создать"), { addCat = false }) { name ->
-        addCat = false
-        scope.launch { val id = app.keeperStore.addCategory(name); nav.go(Route.Category(id)) }
+    renameCat?.let { c ->
+        NameDialog(tr("Переименовать"), catsById[c.id]?.name ?: c.name, tr("Сохранить"), { renameCat = null }) { n ->
+            renameCat = null; scope.launch { app.keeperStore.renameCategory(c, n) }
+        }
     }
 }

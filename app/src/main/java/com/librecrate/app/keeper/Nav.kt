@@ -22,6 +22,10 @@ sealed interface Route {
     /** cardId == null — новый документ в категории catId. */
     data class Edit(val cardId: String?, val catId: String?, val startWith: String? = null) : Route
     data class Viewer(val cardId: String, val page: Int) : Route
+    /** Каталог категорий («+ Категория»). */
+    object Catalog : Route
+    /** Поля категории (свои поля, порядок, напоминание). */
+    data class Fields(val catId: String) : Route
     object Sync : Route
     object Settings : Route
 }
@@ -77,6 +81,8 @@ fun KeeperRoot() {
         is Route.CardView -> CardScreen(nav, r.id)
         is Route.Edit -> EditScreen(nav, r.cardId, r.catId, r.startWith)
         is Route.Viewer -> ViewerScreen(nav, r.cardId, r.page)
+        Route.Catalog -> CatalogScreen(nav)
+        is Route.Fields -> FieldsScreen(nav, r.catId)
         Route.Sync -> SyncScreen(nav)
         Route.Settings -> SettingsScreen(nav)
     }

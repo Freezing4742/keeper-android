@@ -82,11 +82,28 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     val draft = remember { if (startWith == "draft") Draft.take(app) else null }
 
     var catId by remember { mutableStateOf(draft?.catId ?: card?.categoryId ?: catIdArg ?: s.categories.firstOrNull()?.second?.id) }
-    val def = s.categories.firstOrNull { it.second.id == catId }?.first ?: BASE_CATEGORIES.last()
-    val initialFields = remember { (card?.fields ?: emptyMap()).mapValues { (_, v) -> if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(v.trim())) inputDate(v) else v } }
+    val def = s.def(catId) ?: BASE_CATEGORIES.last()
+    val cfg = s.cfg(catId)
+    // в форме: даты дд.мм.гггг, срок карты мм/гг (хранится последним днём месяца)
+    val initialFields = remember {
+        val f0 = card?.fields ?: emptyMap()
+        val monthKeys = (card?.categoryId?.let { knownCategory(it) }?.fieldsFor(f0) ?: emptyList()).filter { it.kind == FieldKind.MONTH }.map { it.key }.toSet()
+        f0.mapValues { (k, v) -> if (k in monthKeys) dateToMonth(v) else if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(v.trim())) inputDate(v) else v }
+    }
     val fields = remember { mutableStateOf(draft?.fields ?: initialFields) }
     var remind by remember { mutableStateOf(draft?.remind ?: card?.remindDays ?: -1) }
-    val effRemind = if (remind < 0) def.defaultRemindDays else remind
+    // по умолчанию — напоминание категории (из «Полей категории» или её описания)
+    val effRemind = if (remind < 0) catRemind(def, cfg) else remind
+    var addField by remember { mutableStateOf(false) }
+    var showPages by remember { mutableStateOf(!def.records || card?.pages?.isNotEmpty() == true || startWith == "camera") }
+    val vac = remember { mutableStateListOf<Vaccination>().apply {
+        addAll(parseVaccinations(fields.value["vac"]))
+        if (startWith == "vac") add(Vaccination("", "", ""))
+    } }
+    // «Банк и карты»: новый документ — карта; старые без вида — счёт
+    val isBankCard = def.variants != null && (fields.value["type"] ?: if (card == null) "card" else "") == "card"
+    val formValues = if (def.variants != null) fields.value + ("type" to if (isBankCard) "card" else "") else fields.value
+    val formFields = documentFields(def, cfg, formValues, forForm = true)
     val pending = remember { mutableStateListOf<Pending>() }
     val removed = remember { mutableStateListOf<String>().apply { draft?.removed?.let { addAll(it) } } }
     val initialLabels = remember { card?.pages?.associate { it.doc.id to it.label } ?: emptyMap() }
@@ -110,7 +127,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     val pageNo = { (card?.pages?.count { it.doc.id !in removed } ?: 0) + pending.size + 1 }
     fun defaultLabel() = if (def.id == "k-pass" || def.id == "k-id") (if (pageNo() == 1) tr("Разворот") else trf("Стр. {0}", pageNo())) else trf("Стр. {0}", pageNo())
 
-    val dirty = pending.isNotEmpty() || removed.isNotEmpty() || fields.value != initialFields || labels.value != initialLabels ||
+    val dirty = pending.isNotEmpty() || removed.isNotEmpty() || fields.value != initialFields || vac.toList() != parseVaccinations(initialFields["vac"]) || labels.value != initialLabels ||
         catId != (card?.categoryId ?: catIdArg ?: catId) || remind >= 0 || draft != null
 
     // при блокировке с несохранёнными изменениями — зашифрованный черновик (пока ключ ещё в памяти)
@@ -162,12 +179,28 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
         if (fields.value.values.all { it.isBlank() } && pending.isEmpty() && (card?.pages?.isEmpty() != false)) {
             Toast.makeText(ctx, tr("Заполните хотя бы одно поле или добавьте страницу"), Toast.LENGTH_SHORT).show(); return
         }
-        val bad = def.fields.filter { it.kind == FieldKind.DATE }.firstOrNull { f -> fields.value[f.key]?.trim()?.let { it.isNotEmpty() && parseDate(it) == null } == true }
+        val bad = formFields.filter { it.kind == FieldKind.DATE }.firstOrNull { f -> fields.value[f.key]?.trim()?.let { it.isNotEmpty() && parseDate(it) == null } == true }
+            ?: formFields.filter { it.kind == FieldKind.MONTH }.firstOrNull { f -> fields.value[f.key]?.trim()?.let { it.isNotEmpty() && monthToDate(it) == null } == true }
         if (bad != null) { Toast.makeText(ctx, trf("Проверьте дату: «{0}»", bad.label), Toast.LENGTH_LONG).show(); return }
+        val badVac = vac.firstOrNull { v -> listOf(v.done, v.next).any { it.isNotBlank() && parseDate(it) == null } }
+        if (badVac != null) { Toast.makeText(ctx, trf("Проверьте дату: «{0}»", badVac.name.ifBlank { tr("Прививки и обработки") }), Toast.LENGTH_LONG).show(); return }
         busy = true
         val pages = pending.toList()
-        val changed = fields.value.filter { (k, v) -> v.trim() != (initialFields[k] ?: "").trim() } +
-            initialFields.keys.filter { it !in fields.value }.associateWith { "" }
+        val monthKeys = formFields.filter { it.kind == FieldKind.MONTH }.map { it.key }.toSet()
+        fun stored(m: Map<String, String>): Map<String, String> {
+            var r = m.mapValues { (k, v) -> if (k in monthKeys) monthToDate(v) ?: v else v }
+            if (def.variants != null) r = r + ("type" to if (isBankCard) "card" else "")
+            if (def.layout == "pet") {
+                // прививки — списком; ближайшая следующая — в срок документа (для напоминания)
+                r = r + ("vac" to vaccinationsJson(vac).let { if (it == "[]") "" else it }) +
+                    ("expires" to (nearestNext(vac)?.let { "%02d.%02d.%04d".format(it.dayOfMonth, it.monthValue, it.year) } ?: ""))
+            }
+            return r
+        }
+        val out = stored(fields.value)
+        val base0 = stored(initialFields).let { if (def.layout == "pet") it + ("vac" to (initialFields["vac"] ?: "")) + ("expires" to (initialFields["expires"] ?: "")) else it }
+        val changed = out.filter { (k, v) -> v.trim() != (base0[k] ?: card?.fields?.get(k) ?: "").trim() } +
+            initialFields.keys.filter { it !in out }.associateWith { "" }
         val newLabels = labels.value
         val removedNow = removed.toList()
         // сохранение — в задаче приложения: уход со экрана или в фон не обрывает его, блокировка ждёт окончания
@@ -175,7 +208,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
         app.appScope.launch {
             try {
                 val st = app.keeperStore
-                val id = if (card == null) st.createCard(cid, fields.value, effRemind) else {
+                val id = if (card == null) st.createCard(cid, out.filterValues { it.isNotBlank() }, effRemind) else {
                     card.pages.filter { it.doc.id in removedNow }.forEach { st.deletePage(card, it) }
                     val fresh = st.current().cards.firstOrNull { it.id == card.id }
                     if (fresh == null) null else {
@@ -211,14 +244,16 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
         Column(Modifier.fillMaxSize().imePadding()) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 TopBar(if (card == null) (if (def.note) tr("Новая заметка") else tr("Новый документ")) else tr("Изменить"), ::leave)
-                if (card == null || s.categories.size > 1) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // категории главной + текущая (если её скрыли)
+                val chipCats = s.categories + s.all.filter { it.second.id == catId && s.categories.none { c -> c.second.id == catId } }
+                if (card == null || chipCats.size > 1) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tr("КАТЕГОРИЯ"), style = txt(11, 800, Ink2))
                     val chipState = androidx.compose.foundation.lazy.rememberLazyListState()
-                    val selIdx = s.categories.indexOfFirst { it.second.id == catId }
+                    val selIdx = chipCats.indexOfFirst { it.second.id == catId }
                     // выбранная категория видна сразу (своя категория бывает в конце списка)
                     LaunchedEffect(Unit) { if (selIdx > 0) chipState.scrollToItem(selIdx) }
                     androidx.compose.foundation.lazy.LazyRow(state = chipState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(s.categories.size) { idx -> val (d, c) = s.categories[idx]
+                        items(chipCats.size) { idx -> val (d, c) = chipCats[idx]
                             val on = c.id == catId
                             Row(
                                 Modifier.clip(RoundedCornerShape(14.dp)).background(if (on) Navy else Color.White)
@@ -232,7 +267,21 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                         }
                     }
                 }
-                run {
+                // «Банк и карты»: Карта | Счёт
+                if (def.variants != null) Segmented(listOf(tr("Карта"), tr("Счёт")), if (isBankCard) 0 else 1, icons = listOf(Icons.of("card"), Icons.of("bankb")), height = 48.dp) { i ->
+                    val toCard = i == 0
+                    if (toCard != isBankCard) {
+                        val e = fields.value["expires"].orEmpty()
+                        val conv = if (e.isBlank()) e else if (toCard) dateToMonth(e) else (monthToDate(e) ?: e)
+                        fields.value = fields.value + ("type" to if (toCard) "card" else "") + ("expires" to conv)
+                    }
+                }
+                if (!showPages) Row(
+                    Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .6f)).border(1.dp, Line, RoundedCornerShape(14.dp))
+                        .clickable { showPages = true },
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                ) { Icon(Ic.clip, null, tint = Blue2, modifier = Modifier.size(16.dp)); Text("  " + tr("Прикрепить фото или PDF"), style = txt(13, 800, Blue2)) }
+                if (showPages) run {
                     Text(if (def.note) tr("ВЛОЖЕНИЯ") else tr("СТРАНИЦЫ"), style = txt(11, 800, Ink2))
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         card?.pages?.filter { it.doc.id !in removed }?.forEach { p ->
@@ -251,31 +300,51 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                 WhiteCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         val rows = mutableListOf<List<FieldDef>>()
-                        def.fields.forEach { f -> if (!f.wide && f.kind != FieldKind.MULTILINE && rows.lastOrNull()?.let { it.size == 1 && !it[0].wide && it[0].kind != FieldKind.MULTILINE } == true) rows[rows.lastIndex] = rows.last() + f else rows.add(listOf(f)) }
+                        formFields.filter { it.kind != FieldKind.LIST }.forEach { f -> if (!f.wide && f.kind != FieldKind.MULTILINE && rows.lastOrNull()?.let { it.size == 1 && !it[0].wide && it[0].kind != FieldKind.MULTILINE } == true) rows[rows.lastIndex] = rows.last() + f else rows.add(listOf(f)) }
                         rows.forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 row.forEach { f ->
                                     val v = fields.value[f.key] ?: ""
                                     KField(f.label, v,
                                         { nv -> fields.value = fields.value + (f.key to nv) },
-                                        mask = if (f.kind == FieldKind.DATE) ::dateMask else null,
-                                        Modifier.weight(1f),
-                                        keyboard = when (f.kind) { FieldKind.DATE, FieldKind.NUMBER -> KeyboardType.Number; else -> KeyboardType.Text },
-                                        multiline = f.kind == FieldKind.MULTILINE,
-                                        placeholder = if (f.kind == FieldKind.DATE) tr("дд.мм.гггг") else "",
-                                        secret = f.kind == FieldKind.NUMBER || f.key in SECRET_FIELDS)
+                                        mask = when (f.kind) { FieldKind.DATE -> ::dateMask; FieldKind.MONTH -> ::monthMask; else -> null },
+                                        modifier = Modifier.weight(1f),
+                                        password = f.kind == FieldKind.SECRET && f.key != "s.phrase" && f.key != "s.codes",
+                                        keyboard = when {
+                                            f.kind == FieldKind.DATE || f.kind == FieldKind.MONTH || f.kind == FieldKind.NUMBER || f.digits -> KeyboardType.Number
+                                            else -> KeyboardType.Text
+                                        },
+                                        multiline = f.kind == FieldKind.MULTILINE || f.key == "s.phrase" || f.key == "s.codes",
+                                        placeholder = when (f.kind) { FieldKind.DATE -> tr("дд.мм.гггг"); FieldKind.MONTH -> tr("мм/гг"); else -> "" },
+                                        secret = f.kind == FieldKind.NUMBER || f.kind == FieldKind.SECRET || f.private || f.key in SECRET_FIELDS,
+                                        trailing = if (f.custom && !f.key.removePrefix("s.").let { k -> cfg?.custom?.any { it.descKey == k } == true }) { {
+                                            // своё поле только этого документа — убрать
+                                            Box(Modifier.size(40.dp).clickable(onClickLabel = tr("Удалить поле")) {
+                                                val id = f.key.removePrefix("s.")
+                                                fields.value = fields.value - f.key - "~$id"
+                                            }, contentAlignment = Alignment.Center) { Icon(Ic.close, tr("Удалить поле"), tint = Ink2, modifier = Modifier.size(16.dp)) }
+                                        } } else null)
                                 }
                             }
                         }
                     }
                 }
-                if (def.fields.any { it.key == "expires" }) WhiteCard {
+                if (def.layout == "pet") VaccinationEditor(vac)
+                if (!def.note) Row(
+                    Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = .6f))
+                        .border(2.dp, Line2, RoundedCornerShape(16.dp)).clickable { addField = true },
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Ic.plus, null, tint = Blue2, modifier = Modifier.size(18.dp))
+                    Text(" " + tr("Добавить поле"), style = txt(14, 800, Blue2))
+                }
+                if (formFields.any { it.key == "expires" } || def.layout == "pet") WhiteCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(tr("Предупреждать в приложении до окончания"), style = txt(14, 800))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(0 to tr("Нет"), 30 to tr("30 дн."), 90 to tr("90 дн."), 180 to tr("180 дн.")).forEach { (d, t) ->
+                        Text(if (def.layout == "trip") tr("Напомнить до поездки") else if (def.layout == "pet") tr("Напомнить до прививки") else tr("Предупреждать в приложении до окончания"), style = txt(14, 800))
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            (REMIND_OPTIONS + effRemind).distinct().sorted().forEach { d ->
                                 val on = effRemind == d
-                                Text(t, style = txt(13, 800, if (on) Color.White else Navy), modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                                Text(if (d == 0) tr("Нет") else trf("{0} дн.", d), style = txt(13, 800, if (on) Color.White else Navy), modifier = Modifier.clip(RoundedCornerShape(12.dp))
                                     .background(if (on) Blue else Soft).clickable { remind = d }.padding(horizontal = 12.dp, vertical = 8.dp))
                             }
                         }
@@ -322,6 +391,13 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
             cameraAsk = false; app.externalActivityOpen = true; gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }) { Text(tr("Фото из галереи"), style = txt(15, 800, Blue2)) } },
     )
+    if (addField) AddFieldSheet(allowDocOnly = true, onDismiss = { addField = false }) { name, kind, whole ->
+        addField = false
+        val cf = CustomField(CustomField.newId(), name, kind)
+        val cid = catId
+        if (whole && cid != null) scope.launch { app.keeperStore.saveCatConfig(cid, mapOf(cf.descKey to cf.descriptor())) }
+        else fields.value = fields.value + ("~" + cf.descKey to cf.descriptor()) + (cf.valueKey to "")
+    }
     if (confirmLeave) ConfirmDialog(tr("Выйти без сохранения?"), tr("Изменения и новые страницы не сохранятся."), tr("Выйти"), { confirmLeave = false }) { confirmLeave = false; Draft.discard(ctx); nav.back() }
 }
 
@@ -415,6 +491,33 @@ private fun CropEditor(src: Bitmap, onCancel: () -> Unit, onDone: (Bitmap) -> Un
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GhostButton(tr("Без обрезки"), { onDone(bmp) }, Modifier.weight(1f), color = Color.White, borderColor = Color(0x55FFFFFF), bg = Color(0x22FFFFFF))
             BigButton(tr("Готово"), { onDone(Media.crop(bmp, l, t, r, b)) }, Modifier.weight(1f), icon = Ic.crop)
+        }
+    }
+}
+
+/** Прививки и обработки: название, когда сделана, следующая. */
+@Composable
+private fun VaccinationEditor(list: androidx.compose.runtime.snapshots.SnapshotStateList<Vaccination>) = WhiteCard {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(tr("ПРИВИВКИ И ОБРАБОТКИ"), style = txt(11, 800, Ink2))
+        list.forEachIndexed { i, v -> androidx.compose.runtime.key(i, list.size) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KField(tr("Название"), v.name, { list[i] = list[i].copy(name = it) }, Modifier.weight(1f))
+                    Box(Modifier.size(44.dp).clickable(onClickLabel = tr("Удалить")) { list.removeAt(i) }, contentAlignment = Alignment.Center) {
+                        Icon(Ic.trash, tr("Удалить"), tint = Red, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KField(tr("Сделана"), v.done, { list[i] = list[i].copy(done = it) }, Modifier.weight(1f), keyboard = KeyboardType.Number, mask = ::dateMask, placeholder = tr("дд.мм.гггг"))
+                    KField(tr("Следующая"), v.next, { list[i] = list[i].copy(next = it) }, Modifier.weight(1f), keyboard = KeyboardType.Number, mask = ::dateMask, placeholder = tr("дд.мм.гггг"))
+                }
+            }
+            if (i < list.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(Line.copy(alpha = .6f)))
+        } }
+        Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { list.add(Vaccination("", "", "")) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Ic.plus, null, tint = Blue2, modifier = Modifier.size(16.dp))
+            Text(" " + tr("Добавить прививку"), style = txt(14, 800, Blue2))
         }
     }
 }
