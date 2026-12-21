@@ -182,6 +182,10 @@ fun SyncScreen(nav: Navigator) {
                 }
                 Text(tr("Синхронизация идёт, пока приложение открыто."), style = txt(12, 600, Ink2))
 
+                // копии под прежним паролем (например, старая копия до смены пароля) пропускаются, синхронизация идёт дальше
+                if (!st.needsCloudPassword) app.keeperSync.skippedDevices().takeIf { it.isNotEmpty() }?.let { names ->
+                    Text(trf("Копия не открывается текущим паролем и пропущена: {0}", names.joinToString(", ")), style = txt(12, 700, Color(0xFF8A4300)))
+                }
                 if (st.devices.isNotEmpty()) {
                     Text(tr("УСТРОЙСТВА"), style = txt(11, 800, Ink2))
                     WhiteCard {
