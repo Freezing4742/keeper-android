@@ -333,13 +333,14 @@ class KeeperSync(
                         is VaultRepository.MergeOutcome.Failed -> throw SyncProblem(trf("Не удалось слить копию устройства ({0})", r.reason))
                     }
                 } finally { Media.wipeFile(tmp) }
+                // слитое ждёт применения удалений — отметка сразу, до проверки пароля: даже если синхронизация
+                // дальше прервётся (смена пароля, обрыв сети), finally применит удаления
+                if (merged) p.edit().putBoolean("tombPending", true).commit()
                 // пароль сменили посреди цикла — пометки о пропусках (по старому паролю) не пишем, слитое сольётся снова.
                 // Проверка и запись — под тем же замком, что смена пароля: между ними смена не вклинится.
-                // слитое ждёт применения удалений — отметка вместе с seen: обрыв сети дальше её не теряет
                 synchronized(this) {
                     if (!valid()) throw PasswordChanged()
-                    p.edit().putString("seen", SyncPlan.seenJson(seen)).putString("skipped", SyncPlan.skippedJson(skipped))
-                        .apply { if (merged) putBoolean("tombPending", true) }.commit()
+                    p.edit().putString("seen", SyncPlan.seenJson(seen)).putString("skipped", SyncPlan.skippedJson(skipped)).commit()
                 }
             }
         } finally {
