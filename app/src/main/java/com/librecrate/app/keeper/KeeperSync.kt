@@ -28,7 +28,9 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Синхронизация через MEGA. У каждого устройства свой файл копии vault-<id>.lcv: устройство пишет только свой,
+ * Синхронизация через MEGA. У каждого устройства свой файл копии vault2-<id>.lcv2 (до 1.3 — vault-<id>.lcv):
+ * устройство пишет только свой (1.3+ — только в новом имени, чтобы телефоны на старых версиях не получали полей,
+ * которых не понимают), а чужие копии обоих видов скачивает и сливает,
  * а чужие скачивает и сливает (побеждает более свежая правка), затем применяет удаления. Два телефона больше
  * не затирают копии друг друга. В облако уходит резервная копия LibreCrate: база и файлы внутри уже зашифрованы,
  * сам контейнер — ключом из пароля хранителя (Argon2id); MEGA сверху шифрует своим ключом.
@@ -50,10 +52,15 @@ class KeeperSync(
         private const val LEGACY_NAME = "vault.lcv"
         private const val COPY_PREFIX = "vault-"
         private const val COPY_EXT = ".lcv"
+        private const val COPY2_PREFIX = "vault2-"
+        private const val COPY2_EXT = ".lcv2"
         private const val DEV_PREFIX = "dev-"
+        /** Формат копии этой версии (в записке об устройстве): 2 — секретные и свои поля, каталог категорий. */
+        const val FORMAT = 2
     }
 
-    data class Device(val id: String, val name: String, val at: Long, val docs: Int, val self: Boolean)
+    /** fmt < 2 — устройство на версии до 1.3: копий 1.3+ не видит, изменения дойдут до него после обновления. */
+    data class Device(val id: String, val name: String, val at: Long, val docs: Int, val self: Boolean, val fmt: Int = 1)
     data class State(
         val connected: Boolean = false, val email: String = "", val busy: Boolean = false,
         val lastAt: Long = 0, val lastError: String? = null, val used: Long = 0, val total: Long = 0,
@@ -87,7 +94,10 @@ class KeeperSync(
     var deviceName: String
         get() = p.getString("deviceName", null) ?: (Build.MANUFACTURER.replaceFirstChar { it.uppercase() } + " " + Build.MODEL)
         set(v) { p.edit().putString("deviceName", v.trim()).putBoolean("devDirty", true).apply() }
-    private val myName get() = "$COPY_PREFIX$deviceId$COPY_EXT"
+    private val myName get() = "$COPY2_PREFIX$deviceId$COPY2_EXT"
+    /** Своя копия прежней версии (до обновления): её содержимое уже здесь — не сливаем, не трогаем. */
+    private val myLegacyName get() = "$COPY_PREFIX$deviceId$COPY_EXT"
+    private fun isMine(name: String) = name == myName || name == myLegacyName
 
     fun setOptions(autoOnChange: Boolean? = null, intervalMin: Int? = null, wifiOnly: Boolean? = null) {
         p.edit().apply {
@@ -138,7 +148,7 @@ class KeeperSync(
         try {
             val client = client(sec) ?: return@withContext tr("MEGA не подключена")
             val folder = client.openFolder(FOLDER)
-            val other = copies(folder).firstOrNull { it.name != myName } ?: return@withContext tr("В MEGA нет копий других устройств")
+            val other = copies(folder).firstOrNull { !isMine(it.name) } ?: return@withContext tr("В MEGA нет копий других устройств")
             val tmp = File(Media.tmpDir(ctx), "probe-${UUID.randomUUID()}.lcv")
             try {
                 client.downloadToFile(other, tmp)
@@ -224,7 +234,11 @@ class KeeperSync(
 
     private class SyncProblem(msg: String) : Exception(msg)
 
-    private fun copies(f: MegaClient.Folder) = f.children.filter { !it.isFolder && (it.name == LEGACY_NAME || (it.name.startsWith(COPY_PREFIX) && it.name.endsWith(COPY_EXT))) }
+    /** Копии всех версий: общая vault.lcv (самые ранние), vault-<id>.lcv (до 1.3), vault2-<id>.lcv2 (1.3+). */
+    private fun copies(f: MegaClient.Folder) = f.children.filter {
+        !it.isFolder && (it.name == LEGACY_NAME || (it.name.startsWith(COPY_PREFIX) && it.name.endsWith(COPY_EXT)) ||
+            (it.name.startsWith(COPY2_PREFIX) && it.name.endsWith(COPY2_EXT)))
+    }
 
     private suspend fun doSync() {
         val sec = secrets() ?: throw SyncProblem(tr("Нет данных входа в MEGA — подключите заново"))
@@ -234,7 +248,7 @@ class KeeperSync(
 
         // 1. Чужие копии, изменившиеся с прошлого раза: скачать и слить (под замком хранителя — правки ждут)
         var changedHere = false
-        for (n in copies(folder).filter { it.name != myName && seen.optString(it.name) != it.handle }) {
+        for (n in copies(folder).filter { !isMine(it.name) && seen.optString(it.name) != it.handle }) {
             if (!vault.isOpen()) throw SyncProblem(tr("Хранилище заблокировано")) // заблокировали посреди синхронизации
             val tmp = File(Media.tmpDir(ctx), "in-${UUID.randomUUID()}.lcv")
             try {
@@ -285,7 +299,7 @@ class KeeperSync(
     private suspend fun publishDevice(client: MegaClient, folder: MegaClient.Folder) {
         val name = "$DEV_PREFIX$deviceId.json"
         val docs = runCatching { store.current().cards.size }.getOrDefault(0)
-        val me = JSONObject().put("id", deviceId).put("name", deviceName).put("at", System.currentTimeMillis()).put("docs", docs)
+        val me = JSONObject().put("id", deviceId).put("name", deviceName).put("at", System.currentTimeMillis()).put("docs", docs).put("fmt", FORMAT)
         runCatching { client.upload(folder.handle, name, me.toString().toByteArray(), folder.children.filter { !it.isFolder && it.name == name }) }
         p.edit().putBoolean("devDirty", false).apply()
         val cache = runCatching { JSONObject(p.getString("devCache", "{}")!!) }.getOrDefault(JSONObject())
@@ -300,7 +314,7 @@ class KeeperSync(
     private fun parseDevices(s: String?): List<Device> = runCatching {
         val a = org.json.JSONArray(s ?: return emptyList())
         (0 until a.length()).map { a.getJSONObject(it) }.map {
-            Device(it.optString("id"), it.optString("name"), it.optLong("at"), it.optInt("docs"), it.optString("id") == deviceId)
+            Device(it.optString("id"), it.optString("name"), it.optLong("at"), it.optInt("docs"), it.optString("id") == deviceId, it.optInt("fmt", 1))
         }.sortedWith(compareBy({ !it.self }, { -it.at }))
     }.getOrDefault(emptyList())
 

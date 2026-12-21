@@ -193,6 +193,9 @@ fun SyncScreen(nav: Navigator) {
                                     Column(Modifier.weight(1f)) {
                                         Text(d.name + if (d.self) tr(" · это устройство") else "", style = txt(14, 800), maxLines = 1)
                                         Text("${agoText(d.at)} · ${plural(d.docs.toLong(), tr("документ"), tr("документа"), tr("документов"))}", style = txt(12, 700, Ink2))
+                                        // телефон на версии до 1.3 не видит копий 1.3+: его правки приходят сюда, а наши — к нему после обновления
+                                        if (!d.self && d.fmt < KeeperSync.FORMAT) Text(trf("Телефон {0} на старой версии — изменения дойдут после обновления", d.name),
+                                            style = txt(12, 700, Color(0xFF8A4300)))
                                     }
                                     if (d.self) Icon(Ic.edit, tr("Переименовать"), tint = Blue2, modifier = Modifier.size(16.dp))
                                 }
