@@ -412,10 +412,10 @@ fun QrCode(text: String, modifier: Modifier) {
     }
 }
 
-/** QR сети на экране Wi‑Fi: показывается на 45 с и скрывается сам. */
+/** QR сети на экране Wi‑Fi (в нём пароль): показывается по нажатию на 45 с и скрывается сам — как секретные поля. */
 @Composable
 fun WifiQrCard(card: Card) {
-    var left by remember { mutableStateOf(45) }
+    var left by remember { mutableStateOf(0) }
     LaunchedEffect(left > 0) { while (left > 0) { delay(1000); left-- } }
     WhiteCard {
         if (left > 0) Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {

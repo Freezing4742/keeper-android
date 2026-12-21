@@ -59,6 +59,7 @@ fun HomeScreen(nav: Navigator) {
     var q by remember { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var renameCat by remember { mutableStateOf<com.librecrate.app.data.model.Collection?>(null) }
+    var confirmDelete by remember { mutableStateOf<com.librecrate.app.data.model.Collection?>(null) }
     LaunchedEffect(Unit) { app.keeperStore.seedCategories() }
     LaunchedEffect(Unit) { app.appUpdate.onAppOpen() }
 
@@ -180,11 +181,13 @@ fun HomeScreen(nav: Navigator) {
                         androidx.compose.material3.DropdownMenu(menuFor == col.id, { menuFor = null }, Modifier.background(Color.White)) {
                             androidx.compose.material3.DropdownMenuItem({ Text(tr("Переименовать"), style = txt(15, 700)) }, { menuFor = null; renameCat = col },
                                 leadingIcon = { Icon(Ic.edit, null, tint = Blue2, modifier = Modifier.size(18.dp)) })
-                            if (n == 0) androidx.compose.material3.DropdownMenuItem({ Text(tr("Убрать с главной"), style = txt(15, 700)) }, {
-                                menuFor = null; scope.launch { app.keeperStore.deleteCategory(col, snap.cards) }
+                            // постоянная категория убирается с главной (вернуть — из каталога); своя пустая удаляется — с подтверждением
+                            if (n == 0) androidx.compose.material3.DropdownMenuItem({ Text(if (isFixedCategory(col.id)) tr("Убрать с главной") else tr("Удалить категорию"), style = txt(15, 700)) }, {
+                                menuFor = null
+                                if (isFixedCategory(col.id)) scope.safeLaunch { app.keeperStore.deleteCategory(col, snap.cards) } else confirmDelete = col
                             }, leadingIcon = { Icon(Ic.minus, null, tint = Blue2, modifier = Modifier.size(18.dp)) })
                             else androidx.compose.material3.DropdownMenuItem({ Text(tr("Скрыть"), style = txt(15, 700)) }, {
-                                menuFor = null; scope.launch { app.keeperStore.hideCategory(col.id) }
+                                menuFor = null; scope.safeLaunch { app.keeperStore.hideCategory(col.id) }
                                 android.widget.Toast.makeText(ctx, tr("Документы остаются; вернуть категорию — в «+ Категория»"), android.widget.Toast.LENGTH_LONG).show()
                             }, leadingIcon = { Icon(Ic.eyeOff, null, tint = Blue2, modifier = Modifier.size(18.dp)) },
                                 trailingIcon = { HintMark(tr("Документы останутся в хранилище и в поиске; вернуть категорию на главную — в каталоге «+ Категория», раздел «Скрытые».")) })
@@ -205,12 +208,19 @@ fun HomeScreen(nav: Navigator) {
         }
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             BigButton(tr("Добавить документ"), { nav.go(Route.Edit(null, null)) }, Modifier.weight(1f).height(60.dp), icon = Ic.camera, height = 60.dp)
-            SquareButton(Ic.lock, tr("Заблокировать"), { app.lockSession() }, size = 60.dp)
+            SquareButton(Ic.lock, tr("Заблокировать"), { app.requestLock() }, size = 60.dp)
+        }
+    }
+    confirmDelete?.let { c ->
+        ConfirmDialog(tr("Удалить категорию?"), trf("Категория «{0}» пустая.", catsById[c.id]?.name ?: c.name), tr("Удалить"), { confirmDelete = null }) {
+            confirmDelete = null
+            val cards = snap.cards
+            scope.safeLaunch { app.keeperStore.deleteCategory(c, cards) }
         }
     }
     renameCat?.let { c ->
         NameDialog(tr("Переименовать"), catsById[c.id]?.name ?: c.name, tr("Сохранить"), { renameCat = null }) { n ->
-            renameCat = null; scope.launch { app.keeperStore.renameCategory(c, n) }
+            renameCat = null; scope.safeLaunch { app.keeperStore.renameCategory(c, n) }
         }
     }
 }

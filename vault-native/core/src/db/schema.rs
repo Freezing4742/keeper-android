@@ -69,23 +69,74 @@ pub fn create_all_tables(conn: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_document_tags_tag_id
             ON document_tags(tag_id);
 
-        CREATE TRIGGER IF NOT EXISTS fts_after_insert AFTER INSERT ON documents BEGIN
-            INSERT INTO documents_fts(rowid, title, author, description, text_content)
-            VALUES (new.rowid, new.title, new.author, new.description, new.text_content);
-        END;
-        CREATE TRIGGER IF NOT EXISTS fts_after_delete AFTER DELETE ON documents BEGIN
-            DELETE FROM documents_fts WHERE rowid = old.rowid;
-        END;
-        CREATE TRIGGER IF NOT EXISTS fts_after_update AFTER UPDATE OF title, author, description, text_content ON documents BEGIN
-            DELETE FROM documents_fts WHERE rowid = old.rowid;
-            INSERT INTO documents_fts(rowid, title, author, description, text_content)
-            VALUES (new.rowid, new.title, new.author, new.description, new.text_content);
-        END;
         ",
     )?;
+    conn.execute_batch(FTS_TRIGGERS)?;
+    keeper_fts_upgrade(conn)?;
 
     Ok(())
 }
+
+/// keeper: база, созданная до 1.3, имеет триггеры FTS, индексирующие описание карточек целиком (с секретами).
+/// При открытии они заменяются, а индекс переписывается без описаний карточек. Повторно — ничего не делает.
+fn keeper_fts_upgrade(conn: &Connection) -> rusqlite::Result<()> {
+    let sql: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='fts_after_insert'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    if sql.as_deref().map_or(true, |s| s.contains("x-keeper")) {
+        return Ok(());
+    }
+    conn.execute_batch("SAVEPOINT keeper_fts")?;
+    let r = conn
+        .execute_batch(
+            "DROP TRIGGER IF EXISTS fts_after_insert;
+             DROP TRIGGER IF EXISTS fts_after_delete;
+             DROP TRIGGER IF EXISTS fts_after_update;",
+        )
+        .and_then(|_| conn.execute_batch(FTS_TRIGGERS))
+        .and_then(|_| {
+            conn.execute_batch(
+                "DELETE FROM documents_fts;
+                 INSERT INTO documents_fts(rowid, title, author, description, text_content)
+                 SELECT rowid, title, author,
+                     CASE WHEN mime_type LIKE 'application/x-keeper-%' THEN '' ELSE description END,
+                     text_content FROM documents;",
+            )
+        });
+    match r {
+        Ok(()) => conn.execute_batch("RELEASE keeper_fts"),
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK TO keeper_fts; RELEASE keeper_fts");
+            Err(e)
+        }
+    }
+}
+
+/// keeper: описание карточек «Хранителя» (JSON полей, в том числе секретных `s.*` — CVV, PIN, пароли,
+/// фразы восстановления) в полнотекстовый индекс не попадает. Поиск карточек идёт по text_content,
+/// куда приложение пишет только несекретные поля.
+const FTS_TRIGGERS: &str = concat!(
+    "CREATE TRIGGER IF NOT EXISTS fts_after_insert AFTER INSERT ON documents BEGIN\n",
+    "    INSERT INTO documents_fts(rowid, title, author, description, text_content)\n",
+    "    VALUES (new.rowid, new.title, new.author,\n",
+    "        CASE WHEN new.mime_type LIKE 'application/x-keeper-%' THEN '' ELSE new.description END,\n",
+    "        new.text_content);\n",
+    "END;\n",
+    "CREATE TRIGGER IF NOT EXISTS fts_after_delete AFTER DELETE ON documents BEGIN\n",
+    "    DELETE FROM documents_fts WHERE rowid = old.rowid;\n",
+    "END;\n",
+    "CREATE TRIGGER IF NOT EXISTS fts_after_update AFTER UPDATE OF title, author, description, text_content, mime_type ON documents BEGIN\n",
+    "    DELETE FROM documents_fts WHERE rowid = old.rowid;\n",
+    "    INSERT INTO documents_fts(rowid, title, author, description, text_content)\n",
+    "    VALUES (new.rowid, new.title, new.author,\n",
+    "        CASE WHEN new.mime_type LIKE 'application/x-keeper-%' THEN '' ELSE new.description END,\n",
+    "        new.text_content);\n",
+    "END;\n",
+);
 
 /// Schema version history:
 ///   0 — initial
@@ -194,6 +245,46 @@ pub fn create_encrypted_db(path: &str, master_key: &[u8]) -> rusqlite::Result<Co
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// keeper: секретные поля карточек (в описании) не находятся полнотекстовым поиском — и в новой базе,
+    /// и в базе со старыми триггерами после открытия; описание обычных документов ищется как раньше.
+    #[test]
+    fn keeper_card_descriptions_not_in_fts() {
+        fn ins(conn: &Connection, id: &str, mime: &str, desc: &str) {
+            conn.execute(
+                "INSERT INTO documents (id, title, file_name, mime_type, file_path, file_size, page_count, author, description, imported_at, last_opened_at)
+                 VALUES (?1, 't', 'f', ?2, '', 0, 0, '', ?3, 0, 0)",
+                rusqlite::params![id, mime, desc],
+            )
+            .unwrap();
+        }
+        fn hits(conn: &Connection, q: &str) -> i64 {
+            conn.query_row("SELECT count(*) FROM documents_fts WHERE documents_fts MATCH ?1", [q], |r| r.get(0)).unwrap()
+        }
+        // старая база: прежние триггеры индексируют описание целиком
+        let conn = Connection::open_in_memory().unwrap();
+        create_all_tables(&conn).unwrap();
+        conn.execute_batch(
+            "DROP TRIGGER fts_after_insert;
+             CREATE TRIGGER fts_after_insert AFTER INSERT ON documents BEGIN
+                 INSERT INTO documents_fts(rowid, title, author, description, text_content)
+                 VALUES (new.rowid, new.title, new.author, new.description, new.text_content);
+             END;",
+        )
+        .unwrap();
+        ins(&conn, "c1", "application/x-keeper-card", "{\"f\":{\"s.cvv\":\"zzsecret\"}}");
+        ins(&conn, "d1", "application/pdf", "ordinarydesc");
+        assert_eq!(hits(&conn, "zzsecret"), 1, "старый триггер индексирует секрет");
+        create_all_tables(&conn).unwrap(); // открытие базы новой версией
+        assert_eq!(hits(&conn, "zzsecret"), 0);
+        assert_eq!(hits(&conn, "ordinarydesc"), 1);
+        // новые карточки и правки — тоже без описания
+        ins(&conn, "c2", "application/x-keeper-card", "{\"f\":{\"s.pin\":\"qqsecret\"}}");
+        conn.execute("UPDATE documents SET description = 'yysecret' WHERE id = 'c1'", []).unwrap();
+        assert_eq!(hits(&conn, "qqsecret") + hits(&conn, "yysecret"), 0);
+        create_all_tables(&conn).unwrap(); // повторно — без изменений
+        assert_eq!(hits(&conn, "ordinarydesc"), 1);
+    }
 
     #[test]
     fn test_create_all_tables_plain_db() {
