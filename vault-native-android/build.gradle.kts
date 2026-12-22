@@ -370,6 +370,7 @@ val buildAndroidRustLib by tasks.registering(Exec::class) {
     inputs.property("rustDepsPatchRevision", rustDepsPatchRevision)
     // keeper: SHA2 программно (см. RUSTFLAGS ниже) — смена значения пересобирает .so
     inputs.property("sha2Backend", "soft")
+    inputs.file(rootProject.projectDir.resolve("scripts/check-no-hw-sha.sh"))
     outputs.file(androidLibFile)
     ensureCargoOnPath()
 
@@ -531,6 +532,19 @@ fn build_wrapper() -> Result<()> {
         }
 
         patchOpenSslSrc(registryCrateDir(registrySrcDirs, "openssl-src"))
+    }
+
+    // keeper: сразу после cargo build, до Gradle/R8 и strip — .so с символами: вне функций OpenSSL нет аппаратных
+    // инструкций SHA (см. scripts/check-no-hw-sha.sh и --cfg sha2_backend="soft" выше). Иначе сборка падает.
+    doLast {
+        val clang = environment["CC_aarch64_linux_android"]?.toString()
+            ?: throw GradleException("check-no-hw-sha: не найден путь NDK (CC_aarch64_linux_android)")
+        val objdump = File(clang).parentFile.resolve("llvm-objdump")
+        val check = ProcessBuilder("sh", rootProject.projectDir.resolve("scripts/check-no-hw-sha.sh").absolutePath,
+            androidLibFile.absolutePath, objdump.absolutePath).redirectErrorStream(true).start()
+        val out = check.inputStream.bufferedReader().use { it.readText() }
+        logger.lifecycle(out.trimEnd())
+        if (check.waitFor() != 0) throw GradleException("check-no-hw-sha: проверка ядра не пройдена (вывод выше)")
     }
 }
 
