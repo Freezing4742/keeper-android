@@ -38,6 +38,20 @@ docker run --rm --cpus 2 --memory 4600m -e CARGO_BUILD_JOBS=1 \
 APK="$SRC/app/build/outputs/apk/release/app-release.apk"
 [ -f "$APK" ] || { echo "APK не собран (нет $APK) — подпись не настроена?"; exit 1; }
 docker run --rm -v "$APK:/a.apk:ro" "$IMAGE" apksigner verify /a.apk
+
+# Ядро без аппаратных инструкций SHA2: трансляторы ARM на x86-эмуляторах исполняют их неверно (SIGSEGV).
+# Программную реализацию включает --cfg sha2_backend="soft" в vault-native-android/build.gradle.kts —
+# если флаг пропадёт при правке, сборка остановится здесь. AES/PMULL пока только печатаются.
+docker run --rm -v "$APK:/a.apk:ro" "$IMAGE" sh -c '
+  set -e; cd "$(mktemp -d)"; unzip -q /a.apk lib/arm64-v8a/libvault_native.so
+  "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump" -d lib/arm64-v8a/libvault_native.so > dis.txt
+  # число разобранных инструкций (строки вида «  адрес:  байты  мнемоника»): пустой/непонятный вывод — не «чисто»
+  total=$(grep -cE "^ *[0-9a-f]+:[[:space:]]" dis.txt || true); echo "инструкций=$total"
+  [ "$total" -ge 10000 ] || { echo "не разобран вывод objdump (инструкций: $total)"; exit 1; }
+  bad=0
+  for i in sha256h sha256h2 sha256su0 sha256su1 sha512h; do n=$(grep -cw "$i" dis.txt || true); echo "$i=$n"; [ "$n" -eq 0 ] || bad=1; done
+  for i in aese aesd pmull; do echo "$i=$(grep -cw "$i" dis.txt || true) (только для сведения)"; done
+  [ "$bad" -eq 0 ] || { echo "в libvault_native.so есть инструкции SHA2 — нужен --cfg sha2_backend=\"soft\""; exit 1; }'
 mkdir -p "$OUT"
 install -m 644 "$APK" "$OUT/keeper.apk.new" && mv -f "$OUT/keeper.apk.new" "$OUT/keeper.apk"
 printf '{"version": "%s", "code": %s, "sha256": "%s"}\n' "$VERSION" "$CODE" "$(sha256sum "$OUT/keeper.apk" | cut -d' ' -f1)" > "$OUT/version.json"
