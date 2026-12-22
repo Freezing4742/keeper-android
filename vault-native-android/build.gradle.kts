@@ -368,6 +368,8 @@ val buildAndroidRustLib by tasks.registering(Exec::class) {
     inputs.files(rustSource)
     inputs.property("sourceDateEpoch", sourceDateEpoch)
     inputs.property("rustDepsPatchRevision", rustDepsPatchRevision)
+    // keeper: SHA2 программно (см. RUSTFLAGS ниже) — смена значения пересобирает .so
+    inputs.property("sha2Backend", "soft")
     outputs.file(androidLibFile)
     ensureCargoOnPath()
 
@@ -477,7 +479,13 @@ val buildAndroidRustLib by tasks.registering(Exec::class) {
             registrySrcDirs.map { "--remap-path-prefix=${it.absolutePath}=/crate-src" } +
                 "--remap-path-prefix=${vaultProjectDir.absolutePath}=/src" +
                 "--remap-path-prefix=${cargoTargetDir.absolutePath}=/cargo-target" +
-                "--remap-path-prefix=${rootProject.projectDir.absolutePath}=/project"
+                "--remap-path-prefix=${rootProject.projectDir.absolutePath}=/project" +
+                // keeper: SHA-256/512 — программная реализация вместо инструкций ARMv8 SHA2 (sha256h и др.).
+                // Трансляторы ARM на x86-эмуляторах (LDPlayer и т.п.) исполняют их неверно: падение SIGSEGV и неверный хэш.
+                // Результат хэша тот же (тот же алгоритм), меняется только реализация. cfg sha2_backend — для sha2 0.11
+                // (src/sha256.rs, src/sha512.rs); в 0.10 вместо него была feature "force-soft". Задаётся здесь, а не в
+                // .cargo/config: переменная RUSTFLAGS перекрывает build.rustflags из config.
+                listOf("--cfg", "sha2_backend=\"soft\"")
             ).joinToString(" ")
         environment("RUSTFLAGS", rustFlags)
         environment("SOURCE_DATE_EPOCH", sourceDateEpoch.toString())
