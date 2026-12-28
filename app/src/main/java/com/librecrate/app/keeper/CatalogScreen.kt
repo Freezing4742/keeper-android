@@ -355,7 +355,7 @@ fun FieldsScreen(nav: Navigator, catId: String) {
                     }
                 }
             }
-            BigButton(tr("Сохранить"), ::save, Modifier.fillMaxWidth().padding(20.dp, 8.dp, 20.dp, 16.dp), icon = Ic.check)
+            BigButton(tr("Сохранить"), { save() }, Modifier.fillMaxWidth().padding(20.dp, 8.dp, 20.dp, 16.dp), icon = Ic.check)
         }
     }
     if (add) AddFieldSheet(allowDocOnly = false, onDismiss = { add = false }) { name, kind, _ ->

@@ -170,10 +170,10 @@ fun LockScreen(onOpen: () -> Unit) {
                 Text(tr("Отпечаток"), style = txt(12, 800, Blue2))
             }
             Spacer(Modifier.height(24.dp))
-            KField(if (bio) tr("Или пароль хранилища") else tr("Пароль хранилища"), pw, { pw = it; err = null }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::byPassword)
+            KField(if (bio) tr("Или пароль хранилища") else tr("Пароль хранилища"), pw, { pw = it; err = null }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = { byPassword() })
             ErrorText(err)
             if (busy) CircularProgressIndicator(color = Blue)
-            else BigButton(tr("Открыть"), ::byPassword, Modifier.fillMaxWidth(), enabled = pw.isNotEmpty())
+            else BigButton(tr("Открыть"), { byPassword() }, Modifier.fillMaxWidth(), enabled = pw.isNotEmpty())
             Text(tr("AES-256 · ключ из пароля (Argon2id) · без пароля или отпечатка не прочитать даже с разблокированного телефона"),
                 style = txt(12, 600, Ink2), textAlign = TextAlign.Center)
         }
@@ -251,12 +251,12 @@ fun SetupScreen(onDone: () -> Unit) {
                         KField(tr("Почта MEGA"), email, { email = it }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Email)
                         KField(tr("Пароль MEGA"), megaPw, { megaPw = it }, Modifier.fillMaxWidth(), password = true)
                         KField(tr("Код 2FA (если включён)"), code, { code = it.filter(Char::isDigit).take(6) }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Number)
-                        KField(tr("Пароль хранителя"), pw, { pw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::create)
+                        KField(tr("Пароль хранителя"), pw, { pw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = { create() })
                     } else {
                         Text(tr("Пароль шифрует все документы. Восстановить его нельзя — запишите в надёжном месте."), style = txt(13, 700, Ink2))
                         KField(tr("Пароль хранителя"), pw, { pw = it }, Modifier.fillMaxWidth(), password = true)
                         PasswordStrength(pw)
-                        KField(tr("Повторите пароль"), pw2, { pw2 = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::create)
+                        KField(tr("Повторите пароль"), pw2, { pw2 = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = { create() })
                     }
                     if (Bio.available(ctx)) Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = useBio, role = androidx.compose.ui.semantics.Role.Checkbox) { useBio = it }.padding(vertical = 4.dp),
@@ -269,7 +269,7 @@ fun SetupScreen(onDone: () -> Unit) {
             }
             ErrorText(err)
             if (busy) CircularProgressIndicator(color = Blue)
-            else BigButton(if (restore) tr("Восстановить") else tr("Создать хранилище"), ::create, Modifier.fillMaxWidth())
+            else BigButton(if (restore) tr("Восстановить") else tr("Создать хранилище"), { create() }, Modifier.fillMaxWidth())
         }
     }
 }

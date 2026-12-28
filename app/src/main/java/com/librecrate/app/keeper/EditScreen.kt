@@ -271,7 +271,7 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
     Screen {
         Column(Modifier.fillMaxSize().imePadding()) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                TopBar(if (card == null) (if (def.note) tr("Новая заметка") else tr("Новый документ")) else tr("Изменить"), ::leave)
+                TopBar(if (card == null) (if (def.note) tr("Новая заметка") else tr("Новый документ")) else tr("Изменить"), { leave() })
                 // категории главной + текущая (если её скрыли)
                 val chipCats = s.categories + s.all.filter { it.second.id == catId && s.categories.none { c -> c.second.id == catId } }
                 if (card == null || chipCats.size > 1) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -380,9 +380,9 @@ fun EditScreen(nav: Navigator, cardId: String?, catIdArg: String?, startWith: St
                 }
             }
             Row(Modifier.fillMaxWidth().padding(20.dp, 8.dp, 20.dp, 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GhostButton(tr("Отмена"), ::leave, Modifier.weight(1f))
+                GhostButton(tr("Отмена"), { leave() }, Modifier.weight(1f))
                 if (busy) Box(Modifier.weight(2f).height(56.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Blue) }
-                else BigButton(tr("Сохранить"), ::save, Modifier.weight(2f), icon = Ic.check)
+                else BigButton(tr("Сохранить"), { save() }, Modifier.weight(2f), icon = Ic.check)
             }
         }
         if (camera) CameraCapture(onCaptured = { b -> camera = false; cropping = b }, onCancel = { camera = false })

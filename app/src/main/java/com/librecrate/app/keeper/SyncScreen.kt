@@ -101,13 +101,13 @@ fun SyncScreen(nav: Navigator) {
                         KField(tr("Почта"), email, { email = it }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Email)
                         KField(tr("Пароль MEGA"), pw, { pw = it }, Modifier.fillMaxWidth(), password = true)
                         KField(tr("Код 2FA (если включён)"), code, { code = it.filter(Char::isDigit).take(6) }, Modifier.fillMaxWidth(), keyboard = KeyboardType.Number)
-                        KField(tr("Пароль хранителя"), vpw, { vpw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::connect)
+                        KField(tr("Пароль хранителя"), vpw, { vpw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = { connect() })
                         Text(tr("На всех устройствах вводите один и тот же аккаунт MEGA и пароль хранителя — тогда они синхронизируются между собой."), style = txt(12, 600, Ink2))
                     }
                 }
                 ErrorText(err)
                 if (busy) CircularProgressIndicator(color = Blue, modifier = Modifier.align(Alignment.CenterHorizontally))
-                else BigButton(tr("Подключить MEGA"), ::connect, Modifier.fillMaxWidth(), icon = Ic.cloud)
+                else BigButton(tr("Подключить MEGA"), { connect() }, Modifier.fillMaxWidth(), icon = Ic.cloud)
             } else {
                 WhiteCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -156,8 +156,8 @@ fun SyncScreen(nav: Navigator) {
                             Text(if (st.passwordDevices.size > 1) trf("На телефонах {0} другой пароль", names) else trf("На телефоне {0} другой пароль", names), style = head(16))
                             Text(if (st.passwordDevices.size > 1) tr("Введите его здесь или смените пароль на тех телефонах.") else tr("Введите его здесь или смените пароль на том телефоне."), style = txt(13, 700, Ink2))
                             KField(tr("Текущий пароль этого телефона"), oldPw, { oldPw = it }, Modifier.fillMaxWidth(), password = true)
-                            KField(tr("Пароль того телефона"), newPw, { newPw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = ::adopt)
-                            BigButton(tr("Применить"), ::adopt, Modifier.fillMaxWidth(), enabled = !busy)
+                            KField(tr("Пароль того телефона"), newPw, { newPw = it }, Modifier.fillMaxWidth(), password = true, imeAction = ImeAction.Done, onDone = { adopt() })
+                            BigButton(tr("Применить"), { adopt() }, Modifier.fillMaxWidth(), enabled = !busy)
                         }
                     }
                 }
