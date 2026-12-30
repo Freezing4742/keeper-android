@@ -57,6 +57,7 @@ class LibreCrateApplication : Application() {
         vaultRepository.close()
         com.librecrate.app.keeper.Thumbs.clear()
         com.librecrate.app.keeper.Media.wipeTemp(this)
+        com.librecrate.app.keeper.Media.wipeShareOld(this)
         _sessionLocked.value = true
     }
 

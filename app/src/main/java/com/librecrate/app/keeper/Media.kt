@@ -30,6 +30,11 @@ object Media {
      *  Живёт, пока её читает получатель; стирается при следующем запуске и перед следующим «Поделиться». */
     fun shareDir(ctx: Context): File = File(ctx.cacheDir, "keeper-share").apply { mkdirs() }
     fun wipeShare(ctx: Context) { shareDir(ctx).listFiles()?.forEach { wipeFile(it) } }
+    /** При блокировке: стереть копии старше 2 минут (получатель за это время файл уже прочитал). */
+    fun wipeShareOld(ctx: Context, maxAgeMs: Long = 120_000) {
+        val now = System.currentTimeMillis()
+        shareDir(ctx).listFiles()?.filter { now - it.lastModified() > maxAgeMs }?.forEach { wipeFile(it) }
+    }
 
     /** При запуске: остатки прежних путей импорта/копий в общем кэше (могли остаться после падения процесса). */
     fun wipeStale(ctx: Context) {

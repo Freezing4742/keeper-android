@@ -155,7 +155,8 @@ private suspend fun sharePage(ctx: android.content.Context, app: LibreCrateAppli
         val ext = when { page.isPdf -> "pdf"; mime.endsWith("png") -> "png"; mime.endsWith("webp") -> "webp"; else -> "jpg" }
         val name = "$title ${page.label}".replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").trim('_').take(60).ifEmpty { "keeper" }
         Media.wipeShare(ctx)
-        runCatching { File(Media.shareDir(ctx), "$name.$ext").also { it.writeBytes(bytes) } }.getOrNull().also { bytes.fill(0) }?.let { it to mime }
+        val out = File(Media.shareDir(ctx), "$name.$ext")
+        runCatching { out.writeBytes(bytes); out }.getOrElse { Media.wipeFile(out); null }.also { bytes.fill(0) }?.let { it to mime }
     }
     if (f == null) { android.widget.Toast.makeText(ctx, tr("Не удалось поделиться"), android.widget.Toast.LENGTH_SHORT).show(); return }
     val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".update", f.first)
