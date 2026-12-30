@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,7 @@ import com.librecrate.app.LibreCrateApplication
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -74,6 +76,7 @@ fun ViewerScreen(nav: Navigator, cardId: String, startPage: Int) {
     var sheets by remember { mutableStateOf<List<Sheet>?>(null) }
     var start by remember { mutableStateOf(0) }
 
+    val scope = rememberCoroutineScope()
     DisposableEffect(Unit) { onDispose { pdfs.values.forEach { it.close() }; pdfs.clear() } }
 
     LaunchedEffect(card?.pages?.map { it.doc.id }) {
@@ -134,6 +137,7 @@ fun ViewerScreen(nav: Navigator, cardId: String, startPage: Int) {
                         Text(cur.page.label + if (cur.pdfCount > 1) trf(" · стр. {0} из {1}", cur.pdfIndex + 1, cur.pdfCount) else "", style = txt(12, 700, Color(0xFFB9C8EA)), maxLines = 1)
                     }
                     Text("${pager.currentPage + 1} / ${s.size}", style = txt(13, 800, Color.White))
+                    SquareButton(Ic.share, tr("Поделиться"), { scope.launch { sharePage(ctx, app, card.title, cur.page) } }, tint = Color.White, bg = Color(0x22FFFFFF), border = Color(0x33FFFFFF))
                 }
             }
             Text(if (zoomed) "×" + "%.1f".format(zoomLabel).replace('.', ',') else tr("Двумя пальцами — увеличить · двойное касание — ×2,5"),
@@ -141,6 +145,23 @@ fun ViewerScreen(nav: Navigator, cardId: String, startPage: Int) {
                     .clip(RoundedCornerShape(999.dp)).background(Color(0x990A1330)).padding(horizontal = 14.dp, vertical = 7.dp))
         }
     }
+}
+
+/** Поделиться страницей: фото — как есть, PDF — весь документ; системное окно выбора (мессенджеры, почта, соцсети). */
+private suspend fun sharePage(ctx: android.content.Context, app: LibreCrateApplication, title: String, page: Page) {
+    val f = withContext(Dispatchers.IO) {
+        val bytes = app.keeperStore.pageBytes(page) ?: return@withContext null
+        val mime = page.doc.mimeType.ifBlank { "image/jpeg" }
+        val ext = when { page.isPdf -> "pdf"; mime.endsWith("png") -> "png"; mime.endsWith("webp") -> "webp"; else -> "jpg" }
+        val name = "$title ${page.label}".replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").trim('_').take(60).ifEmpty { "keeper" }
+        Media.wipeShare(ctx)
+        runCatching { File(Media.shareDir(ctx), "$name.$ext").also { it.writeBytes(bytes) } }.getOrNull().also { bytes.fill(0) }?.let { it to mime }
+    }
+    if (f == null) { android.widget.Toast.makeText(ctx, tr("Не удалось поделиться"), android.widget.Toast.LENGTH_SHORT).show(); return }
+    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".update", f.first)
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType(f.second).putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { ctx.startActivity(android.content.Intent.createChooser(send, tr("Поделиться")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
 private fun renderPdfPage(r: PdfRenderer, index: Int, targetW: Int): Bitmap? = runCatching {

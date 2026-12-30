@@ -26,8 +26,14 @@ object Media {
     /** Стереть все временные файлы (при запуске и при блокировке). */
     fun wipeTemp(ctx: Context) { tmpDir(ctx).listFiles()?.forEach { wipeFile(it) } }
 
+    /** «Поделиться»: расшифрованная копия страницы для другого приложения (своя папка, отдаётся через FileProvider).
+     *  Живёт, пока её читает получатель; стирается при следующем запуске и перед следующим «Поделиться». */
+    fun shareDir(ctx: Context): File = File(ctx.cacheDir, "keeper-share").apply { mkdirs() }
+    fun wipeShare(ctx: Context) { shareDir(ctx).listFiles()?.forEach { wipeFile(it) } }
+
     /** При запуске: остатки прежних путей импорта/копий в общем кэше (могли остаться после падения процесса). */
     fun wipeStale(ctx: Context) {
+        wipeShare(ctx)
         ctx.cacheDir.listFiles()?.filter { it.isFile && (it.name.startsWith("import_") || it.name.startsWith("backup_")) }?.forEach { wipeFile(it) }
     }
 

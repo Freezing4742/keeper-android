@@ -79,6 +79,8 @@ object I18n {
     "Готово" to arrayOf("Done", "Fertig"),
     "Дата" to arrayOf("Date", "Datum"),
     "Дата рождения" to arrayOf("Date of birth", "Geburtsdatum"),
+    "Поделиться" to arrayOf("Share", "Teilen"),
+    "Не удалось поделиться" to arrayOf("Could not share", "Teilen fehlgeschlagen"),
     "Двумя пальцами — увеличить · двойное касание — ×2,5" to arrayOf("Two fingers to zoom · double tap for ×2.5", "Mit zwei Fingern zoomen · Doppeltippen für ×2,5"),
     "Действие доступно только владельцу бизнес-аккаунта MEGA" to arrayOf("Only the MEGA business account owner can do this", "Nur der Inhaber des MEGA-Business-Kontos kann das tun"),
     "Действует до" to arrayOf("Valid until", "Gültig bis"),
